@@ -1176,4 +1176,120 @@ ${params.studentWriting}
   return JSON.parse((response.text ?? '{}').trim());
 }
 
+export async function transformLessonOrOcrWithAI(params: {
+  sourceText: string;
+  subject: string;
+  trackName: string;
+  creativeFormat?: 'story' | 'song' | 'dialogue';
+  imageBase64?: string;
+  mimeType?: string;
+}) {
+  const ai = getAIClient();
+  const parts: any[] = [];
+  if (params.imageBase64) {
+    parts.push({
+      inlineData: {
+        mimeType: params.mimeType || 'image/jpeg',
+        data: params.imageBase64.replace(/^data:[^;]+;base64,/, ''),
+      },
+    });
+  }
+  const formatLabel =
+    params.creativeFormat === 'song'
+      ? 'أغنية/قافية تعليمية شبابية باللهجة المصرية'
+      : params.creativeFormat === 'dialogue'
+      ? 'حوار درامي شيّق بين طالب ومدرس'
+      : 'قصة قصيرة مشوّقة باللهجة المصرية';
 
+  parts.push({
+    text: `${BACCALAUREATE_SYLLABUS_KNOWLEDGE}
+أنت أستوديو الذكاء الاصطناعي لمنصة StudyHub للصف الثاني بكالوريا (${params.trackName}) في مادة (${params.subject}).
+قم بتحليل النص و/أو الصورة المرفوعة بدقة (بما في ذلك استخراج خط اليد أو الملاحظات المصورة OCR)، ثم حوّل الدرس إلى حزمة مذاكرة متكاملة بصيغة JSON:
+1. extractedText: النص المستخرج بالكامل بدقة (من الصورة أو النص المدخل).
+2. summaryPoints: 6 نقاط تلخيصية مركزة وشاملة للقوانين والمفاهيم.
+3. mindmapTree: خريطة ذهنية نصية منظمة (Tree Hierarchy بالأسهم والفروع).
+4. creativePiece: ${formatLabel} تشرح فكرة الدرس بشكل عبقري لا يُنسى.
+5. easyQuestions: 5 أسئلة اختيار من متعدد بمستوى سهل/تأسيسي (4 اختيارات، correctIndex، explanation).
+6. hardQuestions: 5 أسئلة اختيار من متعدد بمستوى صعب/متفوقين (4 اختيارات، correctIndex، explanation).
+7. flashcards: 6 بطاقات استذكار (front, back, hint).
+
+النص المدخل من الطالب:
+${params.sourceText || 'اقرأ الصورة/الورقة المكتوبة بخط اليد وحوّلها بالكامل لحزمة المذاكرة.'}`,
+  });
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-4-hydrogen',
+    contents: { parts },
+    config: {
+      thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          extractedText: { type: Type.STRING },
+          summaryPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
+          mindmapTree: { type: Type.STRING },
+          creativePiece: { type: Type.STRING },
+          easyQuestions: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                question: { type: Type.STRING },
+                options: { type: Type.ARRAY, items: { type: Type.STRING } },
+                correctIndex: { type: Type.INTEGER },
+                explanation: { type: Type.STRING },
+              },
+              required: ['question', 'options', 'correctIndex', 'explanation'],
+            },
+          },
+          hardQuestions: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                question: { type: Type.STRING },
+                options: { type: Type.ARRAY, items: { type: Type.STRING } },
+                correctIndex: { type: Type.INTEGER },
+                explanation: { type: Type.STRING },
+              },
+              required: ['question', 'options', 'correctIndex', 'explanation'],
+            },
+          },
+          flashcards: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                front: { type: Type.STRING },
+                back: { type: Type.STRING },
+                hint: { type: Type.STRING },
+              },
+              required: ['front', 'back', 'hint'],
+            },
+          },
+        },
+        required: [
+          'extractedText',
+          'summaryPoints',
+          'mindmapTree',
+          'creativePiece',
+          'easyQuestions',
+          'hardQuestions',
+          'flashcards',
+        ],
+      },
+    },
+  });
+
+  const parsed = JSON.parse((response.text ?? '{}').trim());
+  return {
+    extractedText: String(parsed.extractedText || params.sourceText || ''),
+    summaryPoints: Array.isArray(parsed.summaryPoints) ? parsed.summaryPoints : [],
+    mindmapTree: String(parsed.mindmapTree || ''),
+    creativePiece: String(parsed.creativePiece || ''),
+    easyQuestions: Array.isArray(parsed.easyQuestions) ? parsed.easyQuestions : [],
+    hardQuestions: Array.isArray(parsed.hardQuestions) ? parsed.hardQuestions : [],
+    flashcards: Array.isArray(parsed.flashcards) ? parsed.flashcards : [],
+  };
+}

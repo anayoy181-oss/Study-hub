@@ -696,6 +696,17 @@ db.exec(`
     weak_lesson_tag TEXT NOT NULL DEFAULT '',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   );
+
+  CREATE TABLE IF NOT EXISTS support_feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    category TEXT NOT NULL DEFAULT 'suggestion',
+    rating INTEGER NOT NULL DEFAULT 5,
+    subject TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
 `);
 
 // Safe migrations for pre-existing SQLite databases
@@ -706,6 +717,7 @@ function ensureColumn(table: string, col: string, definition: string) {
   }
 }
 
+ensureColumn('users', 'token_version', 'INTEGER NOT NULL DEFAULT 1');
 ensureColumn('users', 'track', "TEXT NOT NULL DEFAULT 'engineering'");
 ensureColumn('users', 'elective_subject', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('users', 'streak_protections', 'INTEGER NOT NULL DEFAULT 0');

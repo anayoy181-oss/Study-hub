@@ -3,36 +3,71 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>StudyHub — منصة التعليم الذكي التفاعلية</title>
+    <meta name="google-site-verification" content="tY73qFIe7k9WVIaFdtwWb0ohaaW9ai9BtuIxDhNbGnE" />
+    <title>StudyHub — منصة التعليم الذكي الأولى في مصر</title>
     <meta
       name="description"
-      content="StudyHub منصة تعليمية ثلاثية الأبعاد متكاملة: فيديوهات مراجعة، مكتبة كتب وملخصات PDF، جلسات تركيز بلس بالكاميرا الذكية، واحة ثلاثية الأبعاد، ومساعد ذكي متطور."
+      content="StudyHub منصة تعليمية متكاملة لطلاب مصر والبكالوريا: حل الواجبات بالذكاء الاصطناعي، فيديوهات مراجعة تفاعلية، مكتبة ملخصات وأدوات PDF وOCR، بنوك أسئلة، وجلسات تركيز بومودورو."
     />
-    <meta name="keywords" content="StudyHub, منصة تعليمية, مذاكرة ذكية, فيديوهات مراجعة, كتب PDF, تركيز بلس, واحة ثلاثية الأبعاد" />
-    <meta property="og:title" content="StudyHub — منصة التعليم الذكي التفاعلية" />
+    <meta name="keywords" content="StudyHub, مذاكرة ذكية, تانية بكالوريا, حل واجبات بالذكاء الاصطناعي, بنك أسئلة, ملخصات PDF, بومودورو" />
+    <meta property="og:site_name" content="StudyHub" />
+    <meta property="og:title" content="StudyHub — منصة التعليم الذكي الأولى في مصر" />
     <meta
       property="og:description"
-      content="تعلّم بتركيز مع StudyHub: واجهة 3D تفاعلية، مساعد ذكي، مراقبة تركيز ذكية، ومكتبة شاملة بالوضعين الداكن والفاتح."
+      content="ذاكر بذكاء مع StudyHub: حل مسائل خطوة بخطوة، فلاش كاردز ذكية، امتحانات، ومحاكاة فيزياء وكيمياء تفاعلية."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="StudyHub — منصة التعليم الذكي التفاعلية" />
-    <meta name="theme-color" content="#4F46E5" />
+    <meta name="twitter:title" content="StudyHub — منصة التعليم الذكي الأولى في مصر" />
+    <meta
+      name="twitter:description"
+      content="ذاكر بذكاء مع StudyHub: حل مسائل خطوة بخطوة، فلاش كاردز ذكية، امتحانات، ومحاكاة فيزياء وكيمياء تفاعلية."
+    />
+    <meta name="theme-color" content="#6D28D9" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "StudyHub",
+        "applicationCategory": "EducationalApplication",
+        "operatingSystem": "All",
+        "description": "StudyHub منصة تعليمية متكاملة لطلاب مصر والبكالوريا: حل الواجبات بالذكاء الاصطناعي، فيديوهات مراجعة تفاعلية، مكتبة ملخصات وأدوات PDF وOCR، وبنوك أسئلة.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "EGP"
+        }
+      }
+    </script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="StudyHub" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <!-- Cairo (700/800/900) for Headings & Tajawal (400/500/700) for Body -->
+    <!-- Pre-paint dark mode script: zero white flash -->
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('studyhub_theme');
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var useDark = saved ? saved === 'dark' : prefersDark;
+          if (useDark) {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Cairo:wght@700;800;900&family=IBM+Plex+Mono:wght@400;500;600&family=Tajawal:wght@400;500;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=IBM+Plex+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#F4F6FB] text-[#0F172A] dark:bg-[#070B14] dark:text-[#F8FAFC] antialiased transition-colors duration-200">
+  <body class="bg-[#F8F7FF] text-[#1A1625] dark:bg-[#0F0F1A] dark:text-[#F5F3FF] antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -560,8 +560,8 @@ export const LandingAuthOnboarding: React.FC<LandingAuthOnboardingProps> = ({
               onClick={() => setViewMode('landing')}
               className="flex items-center gap-2.5 text-sm font-extrabold text-[#1A1A1A] cursor-pointer"
             >
-              <img src="/logo.jpg" alt="يلا نذاكر" className="w-9 h-9 rounded-xl object-cover border border-[#E5E7EB]" />
-              <span>يلا نذاكر</span>
+              <img src="/logo.jpg" alt="StudyHub" className="w-9 h-9 rounded-xl object-cover border border-[#E5E7EB]" />
+              <span>StudyHub</span>
             </button>
             <button
               type="button"
@@ -939,8 +939,8 @@ export const LandingAuthOnboarding: React.FC<LandingAuthOnboardingProps> = ({
       <header className="sticky top-0 z-40 border-b border-[#E5E7EB] bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <a href="#top" className="flex items-center gap-2.5 font-extrabold text-lg whitespace-nowrap shrink-0">
-            <img src="/logo.jpg" alt="يلا نذاكر" className="w-9 h-9 rounded-xl object-cover border border-[#E5E7EB]" />
-            <span>يلا نذاكر</span>
+            <img src="/logo.jpg" alt="StudyHub" className="w-9 h-9 rounded-xl object-cover border border-[#E5E7EB]" />
+            <span>StudyHub</span>
           </a>
 
           <nav className="hidden md:flex items-center gap-6 text-xs font-bold text-[#666666]">
@@ -1209,7 +1209,7 @@ export const LandingAuthOnboarding: React.FC<LandingAuthOnboardingProps> = ({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[#666666]">
           <div className="flex items-center gap-2 font-bold text-[#1A1A1A]">
             <UserCheck className="w-4 h-4 text-[#E60000]" />
-            <span>منصة يلا نذاكر — بيئة المذاكرة الذكية لطلاب تانية بكالوريا</span>
+            <span>منصة StudyHub — بيئة المذاكرة الذكية لطلاب تانية بكالوريا</span>
           </div>
           <div className="flex items-center gap-4">
             <button

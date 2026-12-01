@@ -1,13 +1,33 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Send, Trophy, Users, Video, Flag, Ban, Flame, Trees, Heart, Sparkles,
-  CheckCircle2, Crown, Snowflake, Zap, Shield, Camera, CameraOff,
+  Award,
+  Ban,
+  Camera,
+  CameraOff,
+  CheckCircle2,
+  Copy,
+  Crown,
+  Flag,
+  Flame,
+  Heart,
+  MapPin,
+  MessageSquare,
+  Send,
+  Shield,
+  Snowflake,
+  Sparkles,
+  Trees,
+  Trophy,
+  Users,
+  Video,
+  Zap,
 } from 'lucide-react';
 import { ChatMessage, LeaderboardEntry, TrackId, UserProfile } from '../types';
 import { TRACK_LIST, getStudentSubjects, getTrackConfig } from '../constants/tracks';
 import { AvatarBadge } from './three/Avatar3D';
 import { apiFetch } from '../utils/api';
 import { playChime, playSoftClick } from '../utils/sound';
+import { EmptyState, useToast } from './ToastProvider';
 
 interface CommunityViewProps {
   user: UserProfile;
@@ -15,9 +35,14 @@ interface CommunityViewProps {
 }
 
 export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate }) => {
+  const { showToast } = useToast();
   const [subTab, setSubTab] = useState<'group' | 'league' | 'kahoot' | 'focusmate' | 'shalla' | 'shorts'>('group');
   const [chatTrackFilter, setChatTrackFilter] = useState<'all' | TrackId>('all');
+  const [qaFilter, setQaFilter] = useState<'all' | 'unanswered' | 'popular'>('all');
+  const [groupScope, setGroupScope] = useState<'all' | 'gov' | 'school'>('all');
+  const [bestAnswerIds, setBestAnswerIds] = useState<number[]>([]);
   const [boardTab, setBoardTab] = useState<'track' | 'gold'>('track');
+
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [goldLeaderboard, setGoldLeaderboard] = useState<LeaderboardEntry[]>([]);
@@ -28,10 +53,10 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
   const [shalla, setShalla] = useState<any>(null);
   const [inviteCode, setInviteCode] = useState('');
   const [newMsg, setNewMsg] = useState('');
-  const [notice, setNotice] = useState('');
+  const [isQuestionPost, setIsQuestionPost] = useState(false);
 
   // Kahoot Live Group Quiz
-  const mySubjects = getStudentSubjects(user.track, user.elective_subject);
+  const mySubjects = useMemo(() => getStudentSubjects(user.track, user.elective_subject), [user.track, user.elective_subject]);
   const [kahootSubject, setKahootSubject] = useState(mySubjects[0]);
   const [kahootQuestions, setKahootQuestions] = useState<any[]>([]);
   const [kahootIdx, setKahootIdx] = useState(0);
@@ -82,6 +107,21 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
     };
   }, []);
 
+  const filteredMessages = useMemo(() => {
+    let list = [...messages];
+    if (groupScope === 'gov') {
+      list = list.filter((m) => m.message.includes(user.governorate) || m.user_id === user.id || m.track === user.track);
+    } else if (groupScope === 'school') {
+      list = list.filter((m) => m.track === user.track);
+    }
+    if (qaFilter === 'unanswered') {
+      list = list.filter((m) => (m.message.includes('؟') || m.message.includes('?')) && !bestAnswerIds.includes(m.id));
+    } else if (qaFilter === 'popular') {
+      list = list.sort((a, b) => Number(bestAnswerIds.includes(b.id)) - Number(bestAnswerIds.includes(a.id)) || b.trees_completed - a.trees_completed);
+    }
+    return list;
+  }, [messages, groupScope, qaFilter, bestAnswerIds, user.governorate, user.id, user.track]);
+
   const toggleBuddyCam = async () => {
     playSoftClick();
     if (buddyCamOn) {
@@ -98,8 +138,9 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
       }
       setBuddyCamOn(true);
       setBuddyRunning(true);
+      showToast('تم تفعيل غرفة FocusMate بنجاح', 'success');
     } catch {
-      setNotice('اسمح بالكاميرا لبدء جلسة FocusMate مع صاحبك.');
+      showToast('اسمح بالكاميرا لبدء جلسة FocusMate مع شريك المذاكرة', 'error');
     }
   };
 
@@ -107,11 +148,16 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
     e.preventDefault();
     if (!newMsg.trim()) return;
     playSoftClick();
+    const prefix = isQuestionPost && !newMsg.includes('؟') ? 'سؤال: ' : '';
+    const suffix = isQuestionPost && !newMsg.includes('؟') ? '؟' : '';
+    const scopeTag = groupScope === 'gov' ? `[${user.governorate}] ` : '';
     await apiFetch('/community/message', {
       method: 'POST',
-      body: JSON.stringify({ message: newMsg.trim() }),
+      body: JSON.stringify({ message: `${scopeTag}${prefix}${newMsg.trim()}${suffix}` }),
     });
     setNewMsg('');
+    setIsQuestionPost(false);
+    showToast('تم نشر رسالتك في مجتمع الدراسة', 'xp', 5);
     await loadCommunity();
   };
 
@@ -119,7 +165,8 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
     playSoftClick();
     const res = await apiFetch('/community/join-challenge', { method: 'POST' });
     onUserUpdate(res.user);
-    playChime(false);
+    playChime(true);
+    showToast('أنت دلوقتي مشترك في تحدي اليوم!', 'xp', 15);
     await loadCommunity();
   };
 
@@ -128,8 +175,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
       method: 'POST',
       body: JSON.stringify({ messageId: m.id, reportedUserId: m.user_id, reason: 'بلاغ من الجروب العام' }),
     });
-    setNotice('تم إرسال البلاغ للإدارة للمراجعة.');
-    setTimeout(() => setNotice(''), 3000);
+    showToast('تم إرسال البلاغ للإدارة للمراجعة', 'info');
   };
 
   const handleBlock = async (userId: number) => {
@@ -137,8 +183,18 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
       method: 'POST',
       body: JSON.stringify({ blockedUserId: userId }),
     });
-    setNotice('تم حظر المستخدم ولن تظهر رسائله لك.');
+    showToast('تم حظر المستخدم ولن تظهر رسائله لك', 'info');
     await loadCommunity();
+  };
+
+  const handleToggleBestAnswer = (id: number) => {
+    playSoftClick();
+    const exists = bestAnswerIds.includes(id);
+    setBestAnswerIds((prev) => (exists ? prev.filter((x) => x !== id) : [...prev, id]));
+    if (!exists) {
+      playChime(true);
+      showToast('تم تثبيت أفضل إجابة ومساعدة زمايلك!', 'xp', 10);
+    }
   };
 
   const handleJoinShalla = async (e: React.FormEvent) => {
@@ -146,10 +202,11 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
     try {
       await apiFetch('/shalla/join', { method: 'POST', body: JSON.stringify({ code: inviteCode }) });
       setInviteCode('');
-      playChime(false);
+      playChime(true);
+      showToast('انضممت إلى الشلة بنجاح!', 'success');
       await loadCommunity();
     } catch (err: any) {
-      setNotice(err.message);
+      showToast(err.message || 'تعذر الانضمام بالكود', 'error');
     }
   };
 
@@ -164,10 +221,10 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
     try {
       const res = await apiFetch('/duolingo/streak-freeze', { method: 'POST' });
       if (res.user) onUserUpdate(res.user);
-      playChime(false);
-      setNotice(res.message);
+      playChime(true);
+      showToast(res.message || 'تم شراء تجميد الستريك بنجاح', 'success');
     } catch (err: any) {
-      setNotice(err.message);
+      showToast(err.message || 'رصيد النقاط غير كافٍ', 'error');
     }
   };
 
@@ -176,10 +233,10 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
     try {
       const res = await apiFetch('/duolingo/refill-hearts', { method: 'POST' });
       if (res.user) onUserUpdate(res.user);
-      playChime(false);
-      setNotice(res.message);
+      playChime(true);
+      showToast(res.message || 'تم استعادة القلوب الكاملة!', 'success');
     } catch (err: any) {
-      setNotice(err.message);
+      showToast(err.message || 'رصيد النقاط غير كافٍ', 'error');
     }
   };
 
@@ -216,30 +273,36 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
         body: JSON.stringify({ score: nextScore, total: kahootQuestions.length }),
       });
       if (res.user) onUserUpdate(res.user);
-      setNotice(`أنهيت تحدي كاهوت! كسبت +${res.earned} نقطة!`);
+      showToast(`أنهيت تحدي كاهوت! كسبت +${res.earned} نقطة`, 'xp', res.earned || 20);
     }
   };
 
   return (
-    <div className="space-y-6">
-      <div className="yn-card p-3 flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6" dir="rtl">
+      {/* Navigation Bar */}
+      <div className="sh-card p-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
           {[
-            { id: 'group', label: 'الجروب العام والترتيب', icon: Trophy },
-            { id: 'league', label: 'الدوري الأسبوعي (XP)', icon: Shield },
-            { id: 'kahoot', label: 'مسابقة كاهوت المباشرة', icon: Zap },
+            { id: 'group', label: 'المجتمع والأسئلة', icon: Trophy },
+            { id: 'league', label: 'الدوري الأسبوعي', icon: Shield },
+            { id: 'kahoot', label: 'مسابقة كاهوت', icon: Zap },
             { id: 'focusmate', label: 'غرفة FocusMate', icon: Camera },
             { id: 'shalla', label: 'الشلة (5 صحاب)', icon: Users },
-            { id: 'shorts', label: 'فيديوهات Shorts', icon: Video },
+            { id: 'shorts', label: 'ملخصات Shorts', icon: Video },
           ].map((tab) => {
             const Icon = tab.icon;
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setSubTab(tab.id as any)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
-                  subTab === tab.id ? 'yn-btn-blue' : 'yn-subtle text-[#444444]'
+                onClick={() => {
+                  playSoftClick();
+                  setSubTab(tab.id as any);
+                }}
+                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition ${
+                  subTab === tab.id
+                    ? 'bg-[#6D28D9] text-[#F5F3FF] shadow-md'
+                    : 'bg-[var(--sh-elevated)] text-[var(--sh-muted)] hover:text-[var(--sh-text)]'
                 }`}
               >
                 <Icon className="w-4 h-4" />
@@ -249,155 +312,279 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
           })}
         </div>
 
-        <span className="text-xs font-extrabold text-[#444444]">
-          <span className="tabular-nums text-[#2EA5E8]">{user.xp_weekly ?? 0} XP</span>
-          <span aria-hidden="true"> · </span>
-          <span className="tabular-nums text-[#FF2E4D]">{user.hearts ?? 5} ❤️</span>
-        </span>
+        <div className="flex items-center gap-2 text-xs font-extrabold">
+          <span className="px-3 py-1.5 rounded-xl bg-[#6D28D9]/15 text-[#6D28D9] dark:text-[#A3E635] tabular-nums">
+            {user.xp_weekly ?? 0} XP
+          </span>
+          <span className="px-3 py-1.5 rounded-xl bg-[#DC2626]/10 text-[#DC2626] tabular-nums">
+            {user.hearts ?? 5} ❤️
+          </span>
+        </div>
       </div>
 
-      {notice && (
-        <div className="p-3 rounded-xl bg-[#FFC91F] text-xs font-extrabold text-[#111111] flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-[#FF2E4D]" />
-          <span>{notice}</span>
-        </div>
-      )}
-
-      {/* 1. PUBLIC GROUP & TOP 10 */}
+      {/* 1. PUBLIC GROUP, Q&A & TOP 10 */}
       {subTab === 'group' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-7 yn-card p-5 space-y-4">
-            <div className="p-4 rounded-2xl yn-card-blue flex flex-wrap items-center justify-between gap-3">
+          <div className="lg:col-span-7 sh-card p-5 space-y-4">
+            {/* Daily Challenge */}
+            <div className="p-4 rounded-2xl bg-gradient-to-l from-[#6D28D9] to-[#4C1D95] text-[#F5F3FF] flex flex-wrap items-center justify-between gap-3">
               <div>
-                <span className="text-[11px] font-extrabold text-[#FF2E4D]">تحدي اليوم</span>
-                <h3 className="font-extrabold text-sm sm:text-base text-[#111111]">{challengePrompt}</h3>
-                <p className="text-xs text-[#444444] tabular-nums mt-0.5">{participants} طالب مشترك دلوقتي</p>
+                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#A3E635]">
+                  <Sparkles className="w-3.5 h-3.5" /> تحدي اليوم الجماعي
+                </span>
+                <h3 className="font-extrabold text-sm sm:text-base mt-0.5">{challengePrompt}</h3>
+                <p className="text-xs text-violet-200 tabular-nums mt-0.5">{participants} طالب مشترك دلوقتي</p>
               </div>
               <button
                 type="button"
                 disabled={Boolean(user.daily_challenge_joined)}
                 onClick={handleJoinChallenge}
-                className="px-4 py-2 rounded-xl yn-btn-yellow text-xs font-extrabold disabled:opacity-75 cursor-pointer whitespace-nowrap"
+                className="btn-3d btn-3d-lime px-4 py-2 text-xs font-extrabold disabled:opacity-75 whitespace-nowrap"
               >
                 {user.daily_challenge_joined ? 'مشترك في التحدي ✓' : 'شارك في التحدي'}
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setChatTrackFilter('all')}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold cursor-pointer ${
-                  chatTrackFilter === 'all' ? 'yn-btn-blue' : 'bg-[#FFF8E7] text-[#444444]'
-                }`}
-              >
-                كل الشعب
-              </button>
-              {TRACK_LIST.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setChatTrackFilter(t.id)}
-                  className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold cursor-pointer ${
-                    chatTrackFilter === t.id ? 'yn-btn-blue' : 'bg-[#FFF8E7] text-[#444444]'
-                  }`}
-                >
-                  {t.shortLabel}
-                </button>
-              ))}
-            </div>
-
-            <div className="space-y-3 max-h-[420px] overflow-y-auto pl-1">
-              {messages.map((m) => {
-                const isMe = m.user_id === user.id;
-                const msgPremium = Boolean(m.is_premium);
-                return (
-                  <div
-                    key={m.id}
-                    className={`p-3.5 rounded-2xl border ${
-                      msgPremium
-                        ? 'bg-[#FFF4CC] border-[#FFC91F]'
-                        : isMe
-                        ? 'bg-[#E0F4FE] border-[#38BDF8]'
-                        : 'bg-[#FFF8E7] border-[#111111]/10'
+            {/* Scope + Track + Q&A Chips */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'all', label: 'كل الجمهورية' },
+                  { id: 'gov', label: `جروب ${user.governorate}` },
+                  { id: 'school', label: `طلاب ${myTrack.shortLabel}` },
+                ].map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setGroupScope(s.id as any)}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 cursor-pointer ${
+                      groupScope === s.id
+                        ? 'bg-[#A3E635] text-[#1A1625]'
+                        : 'bg-[var(--sh-elevated)] text-[var(--sh-muted)]'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <AvatarBadge config={m.avatar} size={36} isPremium={msgPremium} />
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-extrabold truncate text-[#111111]">{m.user_name}</span>
-                            {msgPremium && (
-                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#FFC91F] text-[#111111] text-[10px] font-extrabold">
-                                <Crown className="w-3 h-3 text-[#FF2E4D]" /> GOLD
-                              </span>
-                            )}
-                            <span className="text-[10px] font-extrabold text-[#111111] bg-[#E0F4FE] px-1.5 py-0.5 rounded-md">
-                              {getTrackConfig(m.track).shortLabel}
-                            </span>
-                            <span className="text-[11px] tabular-nums font-extrabold text-[#2EA5E8] inline-flex items-center gap-0.5">
-                              <Trees className="w-3 h-3 text-[#6ED95B]" /> {m.trees_completed} شجرة
-                            </span>
-                            <span className="text-[11px] tabular-nums font-extrabold text-[#FF2E4D] inline-flex items-center gap-0.5">
-                              <Flame className="w-3 h-3" /> {m.streak_days} يوم
-                            </span>
-                          </div>
-                          <p className="text-sm mt-1 leading-relaxed text-[#111111]">{m.message}</p>
-                        </div>
-                      </div>
+                    <MapPin className="w-3 h-3" />
+                    <span>{s.label}</span>
+                  </button>
+                ))}
+              </div>
 
-                      {!isMe && (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button type="button" onClick={() => handleReport(m)} className="p-1.5 rounded-lg text-[#444444] hover:bg-[#FFFFFF] cursor-pointer" title="إبلاغ">
-                            <Flag className="w-3.5 h-3.5" />
-                          </button>
-                          <button type="button" onClick={() => handleBlock(m.user_id)} className="p-1.5 rounded-lg text-[#FF2E4D] hover:bg-[#FF2E4D]/10 cursor-pointer" title="حظر">
-                            <Ban className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setChatTrackFilter('all')}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold cursor-pointer ${
+                      chatTrackFilter === 'all'
+                        ? 'bg-[#6D28D9] text-[#F5F3FF]'
+                        : 'bg-[var(--sh-elevated)] text-[var(--sh-muted)]'
+                    }`}
+                  >
+                    كل الشعب
+                  </button>
+                  {TRACK_LIST.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setChatTrackFilter(t.id)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold cursor-pointer ${
+                        chatTrackFilter === t.id
+                          ? 'bg-[#6D28D9] text-[#F5F3FF]'
+                          : 'bg-[var(--sh-elevated)] text-[var(--sh-muted)]'
+                      }`}
+                    >
+                      {t.shortLabel}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {[
+                    { id: 'all', label: 'الكل' },
+                    { id: 'unanswered', label: 'لم يُجب عليه' },
+                    { id: 'popular', label: 'الأكثر تفاعلاً' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setQaFilter(f.id as any)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                        qaFilter === f.id
+                          ? 'border border-[#6D28D9] bg-[#6D28D9]/10 text-[#6D28D9] dark:text-[#A3E635]'
+                          : 'text-[var(--sh-muted)]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
 
-            <form onSubmit={handleSend} className="flex gap-2">
-              <input
-                type="text"
-                value={newMsg}
-                onChange={(e) => setNewMsg(e.target.value)}
-                placeholder="اكتب رسالة لتشجيع زمايلك..."
-                className="flex-1 px-4 py-3 rounded-xl bg-[#FFF8E7] border border-[#111111]/15 text-sm focus:outline-none"
-              />
-              <button type="submit" className="px-4 py-3 rounded-xl yn-btn-blue text-sm font-extrabold flex items-center gap-1.5 cursor-pointer">
-                <Send className="w-4 h-4" />
-                <span>إرسال</span>
-              </button>
+            {/* Messages Feed */}
+            <div className="space-y-3 max-h-[420px] overflow-y-auto pl-1">
+              {filteredMessages.length === 0 ? (
+                <EmptyState
+                  title="لا توجد منشورات في هذا الفلتر"
+                  subtitle="غيّر الفلتر أو اكتب أول سؤال أو رسالة تشجيع لزمايلك في الشعبة."
+                  actionLabel="عرض كل الرسائل"
+                  onAction={() => {
+                    setQaFilter('all');
+                    setGroupScope('all');
+                    setChatTrackFilter('all');
+                  }}
+                />
+              ) : (
+                filteredMessages.map((m) => {
+                  const isMe = m.user_id === user.id;
+                  const msgPremium = Boolean(m.is_premium);
+                  const isBest = bestAnswerIds.includes(m.id);
+                  return (
+                    <div
+                      key={m.id}
+                      className={`p-3.5 rounded-2xl border transition ${
+                        isBest
+                          ? 'border-[#10B981] bg-[#10B981]/10'
+                          : msgPremium
+                          ? 'border-[#F59E0B]/50 bg-[#F59E0B]/10'
+                          : isMe
+                          ? 'border-[#6D28D9]/40 bg-[#6D28D9]/10'
+                          : 'border-[var(--sh-border)] bg-[var(--sh-elevated)]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <AvatarBadge config={m.avatar} name={m.user_name} size={36} isPremium={msgPremium} />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-extrabold truncate">{m.user_name}</span>
+                              {msgPremium && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#F59E0B] text-[#1A1625] text-[10px] font-extrabold">
+                                  <Crown className="w-3 h-3" /> VIP
+                                </span>
+                              )}
+                              {isBest && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#10B981] text-[#FDFCFF] text-[10px] font-extrabold">
+                                  <Award className="w-3 h-3" /> أفضل إجابة
+                                </span>
+                              )}
+                              <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-[#6D28D9]/15 text-[#6D28D9] dark:text-[#A3E635]">
+                                {getTrackConfig(m.track).shortLabel}
+                              </span>
+                              <span className="text-[11px] tabular-nums font-bold text-[#10B981] inline-flex items-center gap-0.5">
+                                <Trees className="w-3 h-3" /> {m.trees_completed}
+                              </span>
+                              <span className="text-[11px] tabular-nums font-bold text-[#F59E0B] inline-flex items-center gap-0.5">
+                                <Flame className="w-3 h-3" /> {m.streak_days} يوم
+                              </span>
+                            </div>
+                            <p className="text-sm mt-1 leading-relaxed">{m.message}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleBestAnswer(m.id)}
+                            className={`btn-icon-sm p-1.5 rounded-lg cursor-pointer ${
+                              isBest ? 'bg-[#10B981] text-white' : 'text-[var(--sh-muted)] hover:bg-black/5 dark:hover:bg-white/10'
+                            }`}
+                            title="تثبيت كأفضل إجابة"
+                          >
+                            <Award className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(m.message).catch(() => {});
+                              showToast('تم نسخ الرسالة', 'info');
+                            }}
+                            className="btn-icon-sm p-1.5 rounded-lg text-[var(--sh-muted)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                            title="نسخ"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          {!isMe && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleReport(m)}
+                                className="btn-icon-sm p-1.5 rounded-lg text-[var(--sh-muted)] hover:text-[#F59E0B] cursor-pointer"
+                                title="إبلاغ"
+                              >
+                                <Flag className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleBlock(m.user_id)}
+                                className="btn-icon-sm p-1.5 rounded-lg text-[#DC2626] hover:bg-[#DC2626]/10 cursor-pointer"
+                                title="حظر"
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Composer */}
+            <form onSubmit={handleSend} className="space-y-2">
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setIsQuestionPost((v) => !v)}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                    isQuestionPost
+                      ? 'bg-[#6D28D9] text-[#F5F3FF]'
+                      : 'bg-[var(--sh-elevated)] text-[var(--sh-muted)]'
+                  }`}
+                >
+                  <MessageSquare className="w-3 h-3" />
+                  <span>{isQuestionPost ? 'صيغة سؤال للمنهج ✓' : 'اطرح سؤالاً في المنهج'}</span>
+                </button>
+                <span className="text-[11px] text-[var(--sh-muted)]">شارِك سؤالاً أو شجّع صحابك</span>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newMsg}
+                  onChange={(e) => setNewMsg(e.target.value)}
+                  placeholder={isQuestionPost ? 'اكتب سؤالك في المنهج بالتفصيل...' : 'اكتب رسالة لتشجيع زمايلك...'}
+                  className="flex-1 px-4 py-3 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-sm focus:outline-none focus:border-[#6D28D9]"
+                />
+                <button type="submit" className="btn-3d btn-3d-primary px-5 py-3 text-sm font-extrabold flex items-center gap-1.5">
+                  <Send className="w-4 h-4" />
+                  <span>إرسال</span>
+                </button>
+              </div>
             </form>
           </div>
 
           {/* Top 10 Leaderboard */}
-          <div className="lg:col-span-5 yn-card p-5 space-y-4">
+          <div className="lg:col-span-5 sh-card p-5 space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-lg font-extrabold text-[#111111]">
-                  {boardTab === 'track' ? `أوائل شعبة ${myTrack.shortLabel} (Top 10)` : 'لوحة الشرف الذهبية (GOLD)'}
+                <h3 className="text-lg font-extrabold">
+                  {boardTab === 'track' ? `أوائل شعبة ${myTrack.shortLabel} (Top 10)` : 'لوحة الشرف الذهبية (VIP)'}
                 </h3>
-                <p className="text-xs text-[#444444]">
-                  {boardTab === 'track' ? 'الترتيب حسب الأشجار والساعات' : 'ترتيب خاص لأبطال البريميوم الذهبي'}
+                <p className="text-xs text-[var(--sh-muted)]">
+                  {boardTab === 'track' ? 'الترتيب حسب الأشجار وساعات التركيز' : 'ترتيب خاص لمشتركي VIP'}
                 </p>
               </div>
-              <Trophy className="w-5 h-5 text-[#FFC91F]" />
+              <Trophy className="w-5 h-5 text-[#F59E0B]" />
             </div>
 
-            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#FFF8E7]">
+            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[var(--sh-elevated)]">
               <button
                 type="button"
                 onClick={() => setBoardTab('track')}
-                className={`py-2 rounded-lg text-xs font-extrabold cursor-pointer ${
-                  boardTab === 'track' ? 'yn-btn-blue' : 'text-[#444444]'
+                className={`py-2 rounded-lg text-xs font-extrabold cursor-pointer transition ${
+                  boardTab === 'track' ? 'bg-[#6D28D9] text-[#F5F3FF]' : 'text-[var(--sh-muted)]'
                 }`}
               >
                 ترتيب شعبتي
@@ -405,12 +592,12 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
               <button
                 type="button"
                 onClick={() => setBoardTab('gold')}
-                className={`py-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1 cursor-pointer ${
-                  boardTab === 'gold' ? 'yn-btn-yellow' : 'text-[#444444]'
+                className={`py-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1 cursor-pointer transition ${
+                  boardTab === 'gold' ? 'bg-[#F59E0B] text-[#1A1625]' : 'text-[var(--sh-muted)]'
                 }`}
               >
-                <Crown className="w-3.5 h-3.5 text-[#FF2E4D]" />
-                <span>ترتيب GOLD</span>
+                <Crown className="w-3.5 h-3.5" />
+                <span>ترتيب VIP</span>
               </button>
             </div>
 
@@ -422,30 +609,34 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
                     key={entry.id}
                     className={`p-3 rounded-2xl border flex items-center justify-between gap-3 ${
                       entryPremium
-                        ? 'bg-[#FFF4CC] border-[#FFC91F]'
+                        ? 'border-[#F59E0B]/40 bg-[#F59E0B]/10'
                         : entry.id === user.id
-                        ? 'bg-[#E0F4FE] border-[#2EA5E8]'
-                        : 'bg-[#FFF8E7] border-[#111111]/10'
+                        ? 'border-[#6D28D9]/40 bg-[#6D28D9]/10'
+                        : 'border-[var(--sh-border)] bg-[var(--sh-elevated)]'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs tabular-nums font-extrabold shrink-0 ${
-                        entry.rank <= 3 ? 'bg-[#FFC91F] text-[#111111]' : 'bg-[#FFFFFF] text-[#111111]'
-                      }`}>
+                      <span
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs tabular-nums font-extrabold shrink-0 ${
+                          entry.rank <= 3
+                            ? 'bg-[#A3E635] text-[#1A1625]'
+                            : 'bg-[var(--sh-surface-solid)] text-[var(--sh-text)] border border-[var(--sh-border)]'
+                        }`}
+                      >
                         {entry.rank}
                       </span>
-                      <AvatarBadge config={entry.avatar} size={34} isPremium={entryPremium} />
+                      <AvatarBadge config={entry.avatar} name={entry.name} size={34} isPremium={entryPremium} />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <p className="text-sm font-extrabold truncate text-[#111111]">{entry.name}</p>
-                          {entryPremium && <Crown className="w-3.5 h-3.5 text-[#FF2E4D] shrink-0" />}
+                          <p className="text-sm font-extrabold truncate">{entry.name}</p>
+                          {entryPremium && <Crown className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />}
                         </div>
-                        <p className="text-[11px] text-[#444444] tabular-nums">
+                        <p className="text-[11px] text-[var(--sh-muted)] tabular-nums">
                           {entry.total_focus_hours} ساعة · سلسلة {entry.streak_days} يوم
                         </p>
                       </div>
                     </div>
-                    <span className="text-sm tabular-nums font-extrabold text-[#2EA5E8] shrink-0">
+                    <span className="text-xs tabular-nums font-extrabold text-[#10B981] shrink-0">
                       {entry.trees_completed} شجرة
                     </span>
                   </div>
@@ -459,30 +650,39 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
       {/* 2. DUOLINGO WEEKLY LEAGUE & SHOP */}
       {subTab === 'league' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-7 yn-card p-6 space-y-4">
+          <div className="lg:col-span-7 sh-card p-6 space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-xl font-extrabold text-[#111111]">الدوري الأسبوعي (XP) — الدرجة: {user.league_tier || 'الفضية'}</h3>
-                <p className="text-xs text-[#444444]">اكسب XP من البومودورو والبطاقات والمنهج عشان تصعد للدوري الذهبي والماسي!</p>
+                <h3 className="text-xl font-extrabold">الدوري الأسبوعي (XP) — الدرجة: {user.league_tier || 'الفضية'}</h3>
+                <p className="text-xs text-[var(--sh-muted)]">اكسب XP من المذاكرة والفلاش كاردز عشان تصعد للدوري الذهبي والماسي!</p>
               </div>
-              <Trophy className="w-6 h-6 text-[#FFC91F]" />
+              <Trophy className="w-6 h-6 text-[#F59E0B]" />
             </div>
             <div className="space-y-2.5">
               {leagueList.map((entry) => (
-                <div key={entry.id} className="p-3.5 rounded-2xl yn-subtle flex items-center justify-between gap-3">
+                <div
+                  key={entry.id}
+                  className="p-3.5 rounded-2xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] flex items-center justify-between gap-3"
+                >
                   <div className="flex items-center gap-3">
-                    <span className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs font-extrabold ${
-                      entry.rank <= 3 ? 'bg-[#FFC91F] text-[#111111]' : 'bg-[#FFFFFF] text-[#111111]'
-                    }`}>
+                    <span
+                      className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs font-extrabold ${
+                        entry.rank <= 3
+                          ? 'bg-[#A3E635] text-[#1A1625]'
+                          : 'bg-[var(--sh-surface-solid)] text-[var(--sh-text)]'
+                      }`}
+                    >
                       {entry.rank}
                     </span>
-                    <AvatarBadge config={entry.avatar} size={36} isPremium={Boolean(entry.is_premium)} />
+                    <AvatarBadge config={entry.avatar} name={entry.name} size={36} isPremium={Boolean(entry.is_premium)} />
                     <div>
-                      <p className="text-sm font-extrabold text-[#111111]">{entry.name}</p>
-                      <p className="text-[11px] text-[#444444]">الدوري: {entry.league_tier || 'الفضية'} · {getTrackConfig(entry.track).shortLabel}</p>
+                      <p className="text-sm font-extrabold">{entry.name}</p>
+                      <p className="text-[11px] text-[var(--sh-muted)]">
+                        الدوري: {entry.league_tier || 'الفضية'} · {getTrackConfig(entry.track).shortLabel}
+                      </p>
                     </div>
                   </div>
-                  <span className="px-3 py-1 rounded-xl bg-[#38BDF8] text-[#111111] text-xs font-extrabold tabular-nums">
+                  <span className="px-3 py-1 rounded-xl bg-[#6D28D9] text-[#A3E635] text-xs font-extrabold tabular-nums">
                     {entry.xp_weekly ?? 0} XP
                   </span>
                 </div>
@@ -491,28 +691,28 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
           </div>
 
           <div className="lg:col-span-5 space-y-4">
-            <div className="yn-card-blue p-5 space-y-3">
-              <h4 className="text-base font-extrabold text-[#111111] flex items-center gap-2">
-                <Snowflake className="w-5 h-5 text-[#2EA5E8]" />
+            <div className="sh-card p-5 space-y-3 border border-[#0284C7]/30">
+              <h4 className="text-base font-extrabold flex items-center gap-2">
+                <Snowflake className="w-5 h-5 text-[#0284C7]" />
                 <span>تجميد الستريك (Streak Freeze)</span>
               </h4>
-              <p className="text-xs text-[#444444]">
-                معاك الآن: <strong className="text-[#111111]">{user.streak_freezes ?? 1}</strong> تجميد يحفظ سلسلتك لو غبت يوم.
+              <p className="text-xs text-[var(--sh-muted)]">
+                معاك الآن: <strong className="text-[var(--sh-text)]">{user.streak_freezes ?? 1}</strong> تجميد يحفظ سلسلتك لو غبت يوم.
               </p>
-              <button type="button" onClick={handleBuyStreakFreeze} className="w-full py-2.5 rounded-xl yn-btn-blue text-xs font-extrabold cursor-pointer">
+              <button type="button" onClick={handleBuyStreakFreeze} className="btn-3d btn-3d-primary w-full py-2.5 text-xs font-extrabold">
                 شراء تجميد إضافي (80 نقطة)
               </button>
             </div>
 
-            <div className="yn-card p-5 space-y-3 border-2 border-[#FF2E4D]">
-              <h4 className="text-base font-extrabold text-[#111111] flex items-center gap-2">
-                <Heart className="w-5 h-5 text-[#FF2E4D] fill-[#FF2E4D]" />
+            <div className="sh-card p-5 space-y-3 border border-[#DC2626]/30">
+              <h4 className="text-base font-extrabold flex items-center gap-2">
+                <Heart className="w-5 h-5 text-[#DC2626] fill-[#DC2626]" />
                 <span>قلوب التركيز ({user.hearts ?? 5} / 5)</span>
               </h4>
-              <p className="text-xs text-[#444444]">
+              <p className="text-xs text-[var(--sh-muted)]">
                 لما بتغادر الجلسة أو تغلط في الدرس بيتخصم قلب — استعيدهم بالكامل هنا!
               </p>
-              <button type="button" onClick={handleRefillHearts} className="w-full py-2.5 rounded-xl yn-btn-red text-xs font-extrabold cursor-pointer">
+              <button type="button" onClick={handleRefillHearts} className="btn-3d btn-3d-danger w-full py-2.5 text-xs font-extrabold">
                 ملء الـ 5 قلوب كاملة (40 نقطة)
               </button>
             </div>
@@ -522,20 +722,20 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
 
       {/* 3. KAHOOT LIVE QUIZ ARENA */}
       {subTab === 'kahoot' && (
-        <div className="yn-card p-6 space-y-5">
+        <div className="sh-card p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-xl font-extrabold text-[#111111] flex items-center gap-2">
-                <Zap className="w-5 h-5 text-[#FFC91F]" />
-                <span>تحدي كاهوت السريع في موادك الـ 4</span>
+              <h3 className="text-xl font-extrabold flex items-center gap-2">
+                <Zap className="w-5 h-5 text-[#F59E0B]" />
+                <span>تحدي كاهوت السريع في موادك</span>
               </h3>
-              <p className="text-xs text-[#444444]">أجب بسرعة على 4 أسئلة واكسب نقط وXP في الدوري الأسبوعي!</p>
+              <p className="text-xs text-[var(--sh-muted)]">أجب بسرعة على 4 أسئلة واكسب نقط وXP في الدوري الأسبوعي!</p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <select
                 value={kahootSubject}
                 onChange={(e) => setKahootSubject(e.target.value)}
-                className="px-3.5 py-2 rounded-xl bg-[#FFF8E7] border border-[#111111]/15 text-xs font-extrabold"
+                className="px-3.5 py-2 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs font-extrabold"
               >
                 {mySubjects.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
@@ -543,7 +743,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
                 type="button"
                 disabled={kahootLoading}
                 onClick={handleStartKahoot}
-                className="px-5 py-2 rounded-xl yn-btn-green text-xs font-extrabold cursor-pointer"
+                className="btn-3d btn-3d-lime px-5 py-2 text-xs font-extrabold"
               >
                 {kahootLoading ? 'جاري التجهيز...' : 'ابدأ مسابقة كاهوت الآن'}
               </button>
@@ -551,21 +751,21 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
           </div>
 
           {kahootQuestions.length > 0 && !kahootFinished && (
-            <div className="p-5 rounded-2xl bg-[#FFF8E7] border-2 border-[#38BDF8] space-y-4">
+            <div className="p-5 rounded-2xl bg-[var(--sh-elevated)] border border-[#6D28D9]/30 space-y-4">
               <div className="flex items-center justify-between text-xs font-extrabold">
-                <span className="text-[#2EA5E8]">سؤال {kahootIdx + 1} من {kahootQuestions.length}</span>
-                <span className="text-[#6ED95B]">نقاطك: {kahootScore}</span>
+                <span className="text-[#6D28D9] dark:text-[#A3E635]">سؤال {kahootIdx + 1} من {kahootQuestions.length}</span>
+                <span className="text-[#10B981]">نقاطك: {kahootScore}</span>
               </div>
-              <p className="text-lg font-extrabold text-[#111111]">{kahootQuestions[kahootIdx]?.question}</p>
+              <p className="text-lg font-extrabold">{kahootQuestions[kahootIdx]?.question}</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {(kahootQuestions[kahootIdx]?.options || []).map((opt: string, i: number) => {
-                  const colors = ['yn-btn-red', 'yn-btn-blue', 'yn-btn-yellow', 'yn-btn-green'];
+                  const colors = ['btn-3d-danger', 'btn-3d-primary', 'btn-3d-gold', 'btn-3d-emerald'];
                   return (
                     <button
                       key={i}
                       type="button"
                       onClick={() => handleKahootPick(i)}
-                      className={`p-4 rounded-2xl text-sm font-extrabold cursor-pointer ${colors[i % 4]}`}
+                      className={`btn-3d p-4 text-sm font-extrabold ${colors[i % 4]}`}
                     >
                       {opt}
                     </button>
@@ -576,10 +776,10 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
           )}
 
           {kahootFinished && (
-            <div className="p-6 rounded-2xl bg-[#6ED95B] text-[#111111] text-center space-y-2">
-              <Trophy className="w-10 h-10 mx-auto text-[#111111]" />
+            <div className="p-6 rounded-2xl bg-[#10B981]/15 border border-[#10B981]/40 text-center space-y-2">
+              <Trophy className="w-10 h-10 mx-auto text-[#10B981]" />
               <h4 className="text-xl font-extrabold">أنهيت تحدي كاهوت بنجاح!</h4>
-              <p className="text-sm font-bold">نتيجتك: {kahootScore} / {kahootQuestions.length}</p>
+              <p className="text-sm font-bold text-[var(--sh-muted)]">نتيجتك: {kahootScore} / {kahootQuestions.length}</p>
             </div>
           )}
         </div>
@@ -587,17 +787,17 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
 
       {/* 4. FOCUSMATE STUDY BUDDY CAMERA ROOM */}
       {subTab === 'focusmate' && (
-        <div className="yn-card p-6 space-y-5">
+        <div className="sh-card p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-xl font-extrabold text-[#111111]">غرفة FocusMate — ذاكر قدام الكاميرا مع زميلك</h3>
-              <p className="text-xs text-[#444444]">جلسة 50 دقيقة صامتة مع شريك مذاكرة لزيادة الالتزام الفعلي</p>
+              <h3 className="text-xl font-extrabold">غرفة FocusMate — ذاكر قدام الكاميرا مع زميلك</h3>
+              <p className="text-xs text-[var(--sh-muted)]">جلسة 50 دقيقة صامتة مع شريك مذاكرة لزيادة الالتزام الفعلي</p>
             </div>
             <button
               type="button"
               onClick={toggleBuddyCam}
-              className={`px-5 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
-                buddyCamOn ? 'yn-btn-red' : 'yn-btn-green'
+              className={`btn-3d px-5 py-2.5 text-xs font-extrabold flex items-center gap-1.5 ${
+                buddyCamOn ? 'btn-3d-danger' : 'btn-3d-emerald'
               }`}
             >
               {buddyCamOn ? <CameraOff className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
@@ -606,21 +806,21 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="rounded-2xl bg-[#111111] aspect-video overflow-hidden flex items-center justify-center relative">
+            <div className="rounded-2xl bg-[#171626] border border-[var(--sh-border)] aspect-video overflow-hidden flex items-center justify-center relative">
               <video ref={buddyVideoRef} playsInline muted className={`w-full h-full object-cover ${buddyCamOn ? 'block' : 'hidden'}`} />
-              {!buddyCamOn && <p className="text-xs text-[#FFF8E7] font-bold">كاميرتك هنا (اضغط ابدأ لفتحها)</p>}
-              <span className="absolute bottom-3 right-3 px-2.5 py-1 rounded-lg bg-[#6ED95B] text-[#111111] text-xs font-extrabold">
+              {!buddyCamOn && <p className="text-xs text-slate-300 font-bold">كاميرتك هنا (اضغط ابدأ لفتحها)</p>}
+              <span className="absolute bottom-3 right-3 px-2.5 py-1 rounded-lg bg-[#A3E635] text-[#1A1625] text-xs font-extrabold">
                 إنت ({user.name.split(' ')[0]})
               </span>
             </div>
 
-            <div className="rounded-2xl bg-[#E0F4FE] border-2 border-[#38BDF8] aspect-video flex flex-col items-center justify-center p-6 text-center space-y-3">
-              <AvatarBadge config={user.avatar} size={64} isPremium />
-              <p className="font-extrabold text-sm text-[#111111]">شريك المذاكرة: يوسف طارق ({myTrack.shortLabel})</p>
-              <p className="text-3xl font-extrabold tabular-nums text-[#2EA5E8]">
+            <div className="rounded-2xl bg-[var(--sh-elevated)] border border-[#6D28D9]/30 aspect-video flex flex-col items-center justify-center p-6 text-center space-y-3">
+              <AvatarBadge config={user.avatar} name="يوسف طارق" size={64} isPremium />
+              <p className="font-extrabold text-sm">شريك المذاكرة: يوسف طارق ({myTrack.shortLabel})</p>
+              <p className="text-3xl font-extrabold tabular-nums text-[#6D28D9] dark:text-[#A3E635]">
                 {String(Math.floor(buddySec / 60)).padStart(2, '0')}:{String(buddySec % 60).padStart(2, '0')}
               </p>
-              <span className="px-3 py-1 rounded-lg bg-[#FFC91F] text-[#111111] text-[11px] font-extrabold">
+              <span className="px-3 py-1 rounded-lg bg-[#10B981]/15 text-[#10B981] text-[11px] font-extrabold">
                 مركز على كتابه الآن ✓
               </span>
             </div>
@@ -630,11 +830,11 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
 
       {/* 5. SHALLA */}
       {subTab === 'shalla' && (
-        <div className="yn-card p-6 space-y-5">
+        <div className="sh-card p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h3 className="text-xl font-extrabold text-[#111111]">{shalla ? shalla.name : 'شلتك المقفولة (5 أصحاب)'}</h3>
-              <p className="text-xs text-[#444444]">
+              <h3 className="text-xl font-extrabold">{shalla ? shalla.name : 'شلتك المقفولة (5 أصحاب)'}</h3>
+              <p className="text-xs text-[var(--sh-muted)]">
                 {shalla ? `كود الدعوة الخاص بشلتك: ${shalla.invite_code}` : 'ادخل كود شلة أصحابك (مثال: OCT2026)'}
               </p>
             </div>
@@ -645,9 +845,9 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value)}
                 placeholder="OCT2026"
-                className="px-3.5 py-2 rounded-xl bg-[#FFF8E7] border border-[#111111]/15 text-sm uppercase"
+                className="px-3.5 py-2 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-sm uppercase"
               />
-              <button type="submit" className="px-4 py-2 rounded-xl yn-btn-yellow text-xs font-extrabold cursor-pointer">
+              <button type="submit" className="btn-3d btn-3d-lime px-4 py-2 text-xs font-extrabold">
                 انضم بالكود
               </button>
             </form>
@@ -656,11 +856,11 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
           {shalla?.members && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {shalla.members.map((m: any) => (
-                <div key={m.id} className="p-4 rounded-2xl bg-[#E0F4FE] flex items-center gap-3">
-                  <AvatarBadge config={m.avatar} size={42} />
+                <div key={m.id} className="p-4 rounded-2xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] flex items-center gap-3">
+                  <AvatarBadge config={m.avatar} name={m.name} size={42} />
                   <div>
-                    <p className="font-extrabold text-sm text-[#111111]">{m.name}</p>
-                    <p className="text-xs text-[#444444] tabular-nums">
+                    <p className="font-extrabold text-sm">{m.name}</p>
+                    <p className="text-xs text-[var(--sh-muted)] tabular-nums">
                       {m.trees_completed} شجرة · {m.streak_days} يوم التزام
                     </p>
                   </div>
@@ -676,33 +876,37 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ user, onUserUpdate
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {shorts.map((s, idx) => (
             <React.Fragment key={s.id}>
-              <div className="yn-card p-5 flex flex-col justify-between gap-4">
+              <div className="sh-card sh-card-hover p-5 flex flex-col justify-between gap-4">
                 <div>
-                  <span className="text-[11px] font-extrabold text-[#2EA5E8]">{s.subject} · {s.creator_name}</span>
-                  <h4 className="text-base font-extrabold mt-1 text-[#111111]">{s.title}</h4>
-                  <p className="text-sm text-[#444444] mt-2 leading-relaxed">{s.script}</p>
+                  <span className="text-[11px] font-extrabold text-[#6D28D9] dark:text-[#A3E635]">
+                    {s.subject} · {s.creator_name}
+                  </span>
+                  <h4 className="text-base font-extrabold mt-1">{s.title}</h4>
+                  <p className="text-sm text-[var(--sh-muted)] mt-2 leading-relaxed">{s.script}</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => handleLikeShort(s.id)}
-                  className="self-start px-3.5 py-2 rounded-xl yn-subtle text-xs font-extrabold flex items-center gap-1.5 hover:border-[#FF2E4D] cursor-pointer"
+                  className="self-start px-3.5 py-2 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs font-extrabold flex items-center gap-1.5 hover:border-[#DC2626] cursor-pointer"
                 >
-                  <Heart className="w-4 h-4 text-[#FF2E4D]" />
+                  <Heart className="w-4 h-4 text-[#DC2626]" />
                   <span className="tabular-nums">{s.likes}</span>
                 </button>
               </div>
 
               {(idx + 1) % 3 === 0 && !user.is_premium && (
-                <div className="yn-card-blue p-5 border-dashed flex flex-col justify-between gap-3">
+                <div className="sh-card p-5 border-dashed border-[#6D28D9]/40 flex flex-col justify-between gap-3">
                   <div>
-                    <span className="text-[11px] font-bold text-[#444444]">إعلان بين الفيديوهات</span>
-                    <h4 className="text-base font-extrabold mt-1 flex items-center gap-1.5 text-[#111111]">
-                      <Sparkles className="w-4 h-4 text-[#FF2E4D]" />
-                      <span>مذكرات المراجعة النهائية — خصم الطلاب</span>
+                    <span className="text-[11px] font-bold text-[var(--sh-muted)]">ترشيح تعليمي</span>
+                    <h4 className="text-base font-extrabold mt-1 flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 text-[#6D28D9] dark:text-[#A3E635]" />
+                      <span>مذكرات المراجعة النهائية — StudyHub</span>
                     </h4>
-                    <p className="text-xs text-[#444444] mt-1">اطلب ملخصات الترم الثاني بتوصيل لكل المحافظات.</p>
+                    <p className="text-xs text-[var(--sh-muted)] mt-1">
+                      تصفح ملخصات PDF وبنك الأسئلة المعتمد لكل شعب تانية بكالوريا.
+                    </p>
                   </div>
-                  <span className="text-xs font-extrabold text-[#2EA5E8]">عرض تعليمي مدعوم</span>
+                  <span className="text-xs font-extrabold text-[#6D28D9] dark:text-[#A3E635]">عرض تعليمي مدعوم</span>
                 </div>
               )}
             </React.Fragment>

@@ -37,6 +37,7 @@ import {
   generateTwinQuestionsWithAI,
   generateLanguageDrillWithAI,
   correctLanguageWritingWithAI,
+  transformLessonOrOcrWithAI,
   isArabicOnlySubject,
 } from './gemini.ts';
 import { generateAndInsertAIQuestions, seedQuestionBankIfNeeded } from './questionBankSeeder.ts';
@@ -123,8 +124,13 @@ interface AuthRequest extends Request {
   user?: { id: number; role: string; name: string; phone: string; track: TrackId; impersonatorId?: number };
 }
 
-function signToken(u: { id: number; role: string; name: string; phone: string; impersonatorId?: number }) {
-  return jwt.sign(u, JWT_SECRET, { expiresIn: '30d' });
+function signToken(u: { id: number; role: string; name: string; phone: string; impersonatorId?: number; tokenVersion?: number }) {
+  let tv = u.tokenVersion;
+  if (tv === undefined) {
+    const row = db.prepare('SELECT token_version FROM users WHERE id = ?').get(u.id) as { token_version?: number } | undefined;
+    tv = Number(row?.token_version ?? 1);
+  }
+  return jwt.sign({ ...u, tv }, JWT_SECRET, { expiresIn: '30d' });
 }
 
 function getPlatformConfig() {
@@ -132,13 +138,13 @@ function getPlatformConfig() {
   const map: Record<string, string> = {};
   for (const r of rows) map[r.key] = r.value;
   return {
-    site_name: map.site_name || 'يلا نذاكر',
+    site_name: map.site_name && !map.site_name.includes('يلا نذاكر') && !map.site_name.includes('ستادي هب') ? map.site_name : 'StudyHub',
     logo_url: map.logo_url || '/logo.jpg',
-    primary_color: map.primary_color || '#10B981',
-    accent_color: map.accent_color || '#6366F1',
+    primary_color: map.primary_color || '#6D28D9',
+    accent_color: map.accent_color || '#A3E635',
     success_color: map.success_color || '#10B981',
     danger_color: map.danger_color || '#EF4444',
-    canvas_color: map.canvas_color || '#0B1120',
+    canvas_color: map.canvas_color || '#F8F7FF',
     maintenance_mode: map.maintenance_mode === 'true',
     maintenance_message: map.maintenance_message || 'المنصة في وضع الصيانة المؤقت للتطوير والتحديث — سنعود خلال دقائق.',
     announcement_banner: map.announcement_banner || '',
@@ -175,10 +181,21 @@ function authMiddleware(req: AuthRequest, res: Response, next: NextFunction) {
     return;
   }
   try {
-    const decoded = jwt.verify(header.slice(7), JWT_SECRET) as { id: number; role: string; name: string; phone: string; impersonatorId?: number };
-    const u = db.prepare('SELECT id, role, name, phone, track, is_banned FROM users WHERE id = ?').get(decoded.id) as any;
+    const decoded = jwt.verify(header.slice(7), JWT_SECRET) as {
+      id: number;
+      role: string;
+      name: string;
+      phone: string;
+      impersonatorId?: number;
+      tv?: number;
+    };
+    const u = db.prepare('SELECT id, role, name, phone, track, is_banned, token_version FROM users WHERE id = ?').get(decoded.id) as any;
     if (!u) {
       res.status(401).json({ error: 'الحساب غير موجود' });
+      return;
+    }
+    if (!decoded.impersonatorId && decoded.tv !== undefined && Number(decoded.tv) !== Number(u.token_version ?? 1)) {
+      res.status(401).json({ error: 'تم تسجيل الخروج من جميع الأجهزة، سجل دخول مرة تانية' });
       return;
     }
     if (u.is_banned && !decoded.impersonatorId) {
@@ -382,6 +399,34 @@ apiRouter.post('/auth/verify-otp', (req, res) => {
   }
   db.prepare('UPDATE otps SET verified = 1 WHERE id = ?').run(row.id);
   res.json({ ok: true, message: 'تم تأكيد رقم الموبايل بنجاح!' });
+});
+
+apiRouter.post('/auth/otp-login', (req, res) => {
+  const { phone, code } = req.body;
+  const cleanPhone = String(phone || '').trim();
+  const cleanCode = String(code || '').trim();
+  if (!/^01[0125][0-9]{8}$/.test(cleanPhone) || !cleanCode) {
+    res.status(400).json({ error: 'أدخل رقم موبايل مصري صحيح وكود التحقق' });
+    return;
+  }
+  const otpRow = db.prepare('SELECT * FROM otps WHERE phone = ? AND code = ? ORDER BY id DESC LIMIT 1').get(cleanPhone, cleanCode) as any;
+  if (!otpRow || Date.now() > otpRow.expires_at) {
+    res.status(400).json({ error: 'كود التحقق غلط أو منتهي الصلاحية' });
+    return;
+  }
+  const user = db.prepare('SELECT * FROM users WHERE phone = ?').get(cleanPhone) as any;
+  if (!user) {
+    res.status(404).json({ error: 'الرقم ده مش متسجل، اعمل حساب جديد الأول' });
+    return;
+  }
+  if (user.is_banned) {
+    res.status(403).json({ error: 'تم حظر هذا الحساب من الإدارة' });
+    return;
+  }
+  db.prepare('UPDATE otps SET verified = 1 WHERE id = ?').run(otpRow.id);
+  ensureUserChatRooms(user.id);
+  const token = signToken({ id: user.id, role: user.role, name: user.name, phone: user.phone });
+  res.json({ ok: true, token, user: serializeUser(user) });
 });
 
 apiRouter.post('/auth/register-student', (req, res) => {
@@ -5185,6 +5230,101 @@ apiRouter.post('/emtihanak/languages/correct-writing', authMiddleware, async (re
     res.status(502).json({ error: err?.message || 'تعذر تصحيح الكتابة حالياً' });
   }
 });
+
+// ===================== STUDYHUB STUDIO: OCR + LESSON TRANSFORMER + SUPPORT + ACCOUNT SECURITY =====================
+
+apiRouter.post('/ai/lesson-studio', authMiddleware, async (req: AuthRequest, res) => {
+  try {
+    const { sourceText = '', subject, creativeFormat = 'story', imageBase64, mimeType } = req.body;
+    if (!String(sourceText).trim() && !imageBase64) {
+      res.status(400).json({ error: 'اكتب نص الدرس أو ارفع صورة الورقة الأول' });
+      return;
+    }
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user!.id) as any;
+    const trackCfg = getTrackConfig(user.track);
+    const mySubjects = getStudentSubjects(user.track, user.elective_subject);
+    const chosenSubject = String(subject || mySubjects[0]);
+
+    const studio = await transformLessonOrOcrWithAI({
+      sourceText: String(sourceText || ''),
+      subject: chosenSubject,
+      trackName: trackCfg.nameAr,
+      creativeFormat: ['story', 'song', 'dialogue'].includes(creativeFormat) ? creativeFormat : 'story',
+      imageBase64: imageBase64 ? String(imageBase64) : undefined,
+      mimeType: mimeType ? String(mimeType) : undefined,
+    });
+
+    db.prepare('UPDATE users SET coins = coins + 15, xp_weekly = xp_weekly + 25 WHERE id = ?').run(user.id);
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as any;
+    res.json({ ok: true, studio, user: serializeUser(updated) });
+  } catch (err: any) {
+    res.status(502).json({ error: err?.message || 'تعذر تحويل الدرس بالذكاء الاصطناعي' });
+  }
+});
+
+apiRouter.get('/support/feedback', authMiddleware, (req: AuthRequest, res) => {
+  const rows = db
+    .prepare('SELECT * FROM support_feedback WHERE user_id = ? ORDER BY id DESC LIMIT 20')
+    .all(req.user!.id);
+  res.json({ tickets: rows });
+});
+
+apiRouter.post('/support/feedback', authMiddleware, (req: AuthRequest, res) => {
+  const { category = 'suggestion', rating = 5, subject = '', message = '' } = req.body;
+  const cleanMsg = String(message || '').trim();
+  if (cleanMsg.length < 4) {
+    res.status(400).json({ error: 'اكتب رسالتك أو اقتراحك (4 حروف على الأقل)' });
+    return;
+  }
+  const info = db
+    .prepare('INSERT INTO support_feedback (user_id, category, rating, subject, message) VALUES (?, ?, ?, ?, ?)')
+    .run(
+      req.user!.id,
+      String(category || 'suggestion'),
+      Math.min(5, Math.max(1, Number(rating) || 5)),
+      String(subject || '').slice(0, 100),
+      cleanMsg.slice(0, 1200)
+    );
+  const ticket = db.prepare('SELECT * FROM support_feedback WHERE id = ?').get(info.lastInsertRowid);
+  res.json({ ok: true, ticket, message: 'وصلنا رأيك يا بطل! فريق StudyHub هيراجعه فوراً.' });
+});
+
+apiRouter.post('/account/logout-all', authMiddleware, (req: AuthRequest, res) => {
+  db.prepare('UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?').run(req.user!.id);
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user!.id) as any;
+  const freshToken = signToken({
+    id: u.id,
+    role: u.role,
+    name: u.name,
+    phone: u.phone,
+    tokenVersion: Number(u.token_version ?? 1),
+  });
+  res.json({ ok: true, token: freshToken, message: 'تم تسجيل الخروج من جميع الأجهزة الأخرى بنجاح.' });
+});
+
+apiRouter.post('/account/delete', authMiddleware, (req: AuthRequest, res) => {
+  const { password = '', confirmText = '' } = req.body;
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user!.id) as any;
+  if (!user) {
+    res.status(404).json({ error: 'الحساب غير موجود' });
+    return;
+  }
+  if (user.role === 'admin') {
+    res.status(403).json({ error: 'لا يمكن حذف حساب السوبر أدمن من هنا' });
+    return;
+  }
+  if (confirmText.trim() !== 'حذف حسابي') {
+    res.status(400).json({ error: 'اكتب عبارة "حذف حسابي" للتأكيد' });
+    return;
+  }
+  if (user.password_hash && password && !bcrypt.compareSync(String(password), user.password_hash)) {
+    res.status(401).json({ error: 'كلمة المرور غير صحيحة' });
+    return;
+  }
+  db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
+  res.json({ ok: true, message: 'تم حذف الحساب نهائياً.' });
+});
+
 
 
 

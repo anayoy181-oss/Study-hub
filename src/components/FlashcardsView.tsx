@@ -1,32 +1,39 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Layers, Plus, Sparkles, RotateCw, Trash2, CheckCircle2, Trophy, HelpCircle, Volume2,
+  CheckCircle2,
+  Layers,
+  Moon,
+  Plus,
+  RotateCw,
+  Shuffle,
+  Sparkles,
+  Sun,
+  Trash2,
+  Volume2,
 } from 'lucide-react';
 import { FlashcardItem, UserProfile } from '../types';
 import { getStudentSubjects } from '../constants/tracks';
+import { getSubjectTheme } from '../constants/subjectTheme';
 import { apiFetch } from '../utils/api';
 import { playChime, playSoftClick } from '../utils/sound';
+import { EmptyState, useToast } from './ToastProvider';
 
 interface FlashcardsViewProps {
   user: UserProfile;
   onUserUpdate: (u: UserProfile) => void;
 }
 
-type QuizletMode =
-  | 'flashcards'
-  | 'learn'
-  | 'write'
-  | 'spell'
-  | 'test'
-  | 'match'
-  | 'gravity'
-  | 'speller_listen';
-
 export const FlashcardsView: React.FC<FlashcardsViewProps> = ({ user, onUserUpdate }) => {
-  const mySubjects = getStudentSubjects(user.track, user.elective_subject);
+  const { showToast } = useToast();
+  const mySubjects = useMemo(() => getStudentSubjects(user.track, user.elective_subject), [user.track, user.elective_subject]);
+
   const [cards, setCards] = useState<FlashcardItem[]>([]);
   const [filterSubj, setFilterSubj] = useState<string>('all');
-  const [studyMode, setStudyMode] = useState<QuizletMode>('flashcards');
+  const [wrongOnlyIds, setWrongOnlyIds] = useState<number[]>([]);
+  const [repeatWrongMode, setRepeatWrongMode] = useState(false);
+  const [nightCardMode, setNightCardMode] = useState(false);
+  const [cardFontSize, setCardFontSize] = useState<'sm' | 'md' | 'lg'>('md');
+
   const [activeIdx, setActiveIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
 
@@ -36,19 +43,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({ user, onUserUpda
   const [newBack, setNewBack] = useState('');
   const [newHint, setNewHint] = useState('');
   const [aiText, setAiText] = useState('');
-  const [aiImageB64, setAiImageB64] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
-
-  // Mode-specific states
-  const [writeInput, setWriteInput] = useState('');
-  const [modeFeedback, setModeFeedback] = useState('');
-  const [matchSelectedLeft, setMatchSelectedLeft] = useState<number | null>(null);
-  const [matchedIds, setMatchedIds] = useState<number[]>([]);
-  const [gravityScore, setGravityScore] = useState(0);
-  const [gravityAnswer, setGravityAnswer] = useState('');
-  const [testAnswers, setTestAnswers] = useState<Record<number, number>>({});
-  const [testResult, setTestResult] = useState('');
-  const [notice, setNotice] = useState('');
 
   const loadCards = async () => {
     const data = await apiFetch('/flashcards');
@@ -60,13 +55,56 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({ user, onUserUpda
   }, [user.track, user.elective_subject]);
 
   useEffect(() => {
-    if (!mySubjects.includes(newSubject)) {
-      setNewSubject(mySubjects[0]);
-    }
-  }, [user.track, user.elective_subject]);
+    if (!mySubjects.includes(newSubject)) setNewSubject(mySubjects[0]);
+  }, [mySubjects, newSubject]);
 
-  const visibleCards = filterSubj === 'all' ? cards : cards.filter((c) => c.subject === filterSubj);
+  const visibleCards = useMemo(() => {
+    let list = filterSubj === 'all' ? cards : cards.filter((c) => c.subject === filterSubj);
+    if (repeatWrongMode && wrongOnlyIds.length > 0) {
+      list = list.filter((c) => wrongOnlyIds.includes(c.id));
+    }
+    return list;
+  }, [cards, filterSubj, repeatWrongMode, wrongOnlyIds]);
+
   const currentCard = visibleCards[activeIdx % Math.max(1, visibleCards.length)] || null;
+
+  const handleShuffle = () => {
+    playSoftClick();
+    setCards((prev) => [...prev].sort(() => Math.random() - 0.5));
+    setActiveIdx(0);
+    setFlipped(false);
+    showToast('تم ترتيب البطاقات عشوائياً', 'info');
+  };
+
+  const handleSpeakCard = (text: string) => {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = /[a-zA-Z]{3,}/.test(text) ? 'en-US' : 'ar-EG';
+    window.speechSynthesis.speak(u);
+  };
+
+  const handleRateCard = async (knewIt: boolean) => {
+    if (!currentCard) return;
+    playSoftClick();
+    if (!knewIt) {
+      setWrongOnlyIds((p) => Array.from(new Set([...p, currentCard.id])));
+    } else {
+      setWrongOnlyIds((p) => p.filter((x) => x !== currentCard.id));
+    }
+    try {
+      const res = await apiFetch(`/flashcards/${currentCard.id}/review`, {
+        method: 'POST',
+        body: JSON.stringify({ quality: knewIt ? 5 : 1 }),
+      });
+      if (res.user) onUserUpdate(res.user);
+    } catch {
+      // ignore
+    }
+    setFlipped(false);
+    setActiveIdx((i) => (i + 1) % Math.max(1, visibleCards.length));
+    showToast(knewIt ? 'عاش! تم تسجيل إنك عرفتها' : 'حفظناها في البطاقات الصعبة للمراجعة', knewIt ? 'xp' : 'info', knewIt ? 5 : undefined);
+  };
 
   const handleAddCard = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,466 +118,242 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({ user, onUserUpda
     setNewFront('');
     setNewBack('');
     setNewHint('');
-    setNotice('تمت إضافة البطاقة إلى مجموعتك!');
-    setTimeout(() => setNotice(''), 2500);
+    showToast('تمت إضافة البطاقة لمجموعتك!', 'success');
   };
 
   const handleGenerateAi = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!aiText.trim() && !aiImageB64) return;
-    playSoftClick();
+    if (!aiText.trim()) return;
     setAiLoading(true);
     try {
       const res = await apiFetch('/flashcards/generate-ai', {
         method: 'POST',
-        body: JSON.stringify({
-          subject: newSubject,
-          sourceText: aiText,
-          imageBase64: aiImageB64 || undefined,
-        }),
+        body: JSON.stringify({ subject: newSubject, sourceText: aiText }),
       });
       setCards([...(res.cards || []), ...cards]);
       setAiText('');
-      setAiImageB64('');
       playChime(true);
-      setNotice(`تم توليد ${(res.cards || []).length} بطاقات ذكية بنظام التكرار المتباعد!`);
+      showToast(`تم توليد ${(res.cards || []).length} بطاقات ذكية!`, 'xp', 15);
     } finally {
       setAiLoading(false);
     }
   };
 
-  const handleSm2Rate = async (quality: 1 | 3 | 4 | 5) => {
-    if (!currentCard) return;
-    playSoftClick();
-    const res = await apiFetch(`/flashcards/${currentCard.id}/review`, {
-      method: 'POST',
-      body: JSON.stringify({ quality }),
-    });
-    if (res.user) onUserUpdate(res.user);
-    setFlipped(false);
-    setModeFeedback('');
-    setWriteInput('');
-    setActiveIdx((prev) => (prev + 1) % Math.max(1, visibleCards.length));
-    await loadCards();
-  };
-
-  const speak = (text: string) => {
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = /[A-Za-z]/.test(text) && !/[\u0600-\u06FF]/.test(text) ? 'en-US' : 'ar-EG';
-      window.speechSynthesis.speak(u);
+  const handleDeleteCard = async (id: number) => {
+    try {
+      await apiFetch(`/flashcards/${id}`, { method: 'DELETE' });
+      setCards((p) => p.filter((c) => c.id !== id));
+      showToast('تم حذف البطاقة', 'info');
+    } catch {
+      // ignore
     }
   };
 
-  const getMcqOptions = (target: FlashcardItem) => {
-    const others = cards.filter((c) => c.id !== target.id).slice(0, 3).map((c) => c.back);
-    while (others.length < 3) others.push(`مراجعة ${others.length + 1}`);
-    const list = [target.back, ...others];
-    return list.sort((a, b) => a.localeCompare(b));
-  };
-
-  const MODES: Array<{ id: QuizletMode; label: string }> = [
-    { id: 'flashcards', label: '1. بطاقات SM-2' },
-    { id: 'learn', label: '2. تعلم (اختياري)' },
-    { id: 'write', label: '3. كتابة الإجابة' },
-    { id: 'spell', label: '4. إملاء سريع' },
-    { id: 'test', label: '5. اختبار شامل' },
-    { id: 'match', label: '6. توصيل Match' },
-    { id: 'gravity', label: '7. سباق السرعة' },
-    { id: 'speller_listen', label: '8. استمع واكتب' },
-  ];
+  const textSizeCls = cardFontSize === 'sm' ? 'text-sm' : cardFontSize === 'lg' ? 'text-xl sm:text-2xl' : 'text-base sm:text-lg';
 
   return (
-    <div className="space-y-6">
-      <section className="yn-hero-blue p-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-extrabold text-[#FFFFFF] flex items-center gap-2">
-            <Layers className="w-6 h-6 text-[#FFC91F]" />
-            <span>بطاقات الحفظ الذكية SM-2 (8 أوضاع مذاكرة)</span>
-          </h2>
-          <p className="text-xs sm:text-sm text-[#FFFFFF]/95 mt-1">
-            بطاقاتك الخاصة بموادك الـ 4 فقط — راجع بتكرار متباعد أو ولّد بطاقات من صورك وملاحظاتك!
-          </p>
-        </div>
-
-        <select
-          value={filterSubj}
-          onChange={(e) => {
-            setFilterSubj(e.target.value);
-            setActiveIdx(0);
-          }}
-          className="px-4 py-2.5 rounded-xl bg-[#FFFFFF] text-[#111111] text-xs font-extrabold"
-        >
-          <option value="all">كل موادي الـ 4 ({cards.length})</option>
-          {mySubjects.map((s) => (
-            <option key={s} value={s}>{s}</option>
-          ))}
-        </select>
-      </section>
-
-      {notice && (
-        <div className="p-3.5 rounded-2xl bg-[#FFC91F] text-[#111111] text-xs font-extrabold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-[#FF2E4D]" />
-          <span>{notice}</span>
-        </div>
-      )}
-
-      {/* 8 Study Mode Buttons */}
-      <div className="yn-card p-3 flex flex-wrap gap-2">
-        {MODES.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => {
-              setStudyMode(m.id);
-              setModeFeedback('');
-              setFlipped(false);
-            }}
-            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer ${
-              studyMode === m.id ? 'yn-btn-blue' : 'yn-subtle text-[#444444]'
-            }`}
-          >
-            {m.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Main Study Arena */}
-      {visibleCards.length === 0 ? (
-        <div className="yn-card p-8 text-center text-sm font-bold text-[#444444]">
-          لا توجد بطاقات لهذه المادة بعد — أضف بطاقة يدوية أو استخدم التوليد بالذكاء الاصطناعي بالأسفل!
-        </div>
-      ) : currentCard && (
-        <div className="yn-card p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#444444]">
-            <span>المادة: <strong className="text-[#111111]">{currentCard.subject}</strong></span>
-            <span className="tabular-nums">بطاقة {(activeIdx % visibleCards.length) + 1} من {visibleCards.length} · تكرار كل {currentCard.interval_days} يوم</span>
+    <div className="space-y-6" dir="rtl">
+      <section className="sh-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-xl font-extrabold flex items-center gap-2">
+              <Layers className="w-5 h-5 text-[#6D28D9] dark:text-[#A3E635]" />
+              <span>بطاقات المراجعة 3D (Flashcards)</span>
+            </h2>
+            <p className="text-xs text-[var(--sh-muted)]">اقلب البطاقة 3D، اسمع النطق، وركز على البطاقات الصعبة فقط.</p>
           </div>
 
-          {/* Mode 1: Flashcards SM-2 */}
-          {studyMode === 'flashcards' && (
-            <div className="space-y-4">
-              <div
-                onClick={() => setFlipped(!flipped)}
-                className="min-h-[210px] p-6 rounded-2xl bg-[#FFF8E7] border-2 border-[#38BDF8] flex flex-col items-center justify-center text-center gap-3 cursor-pointer"
-              >
-                <span className="text-[11px] font-extrabold text-[#2EA5E8]">
-                  {flipped ? 'الإجابة (اضغط للقلب)' : 'السؤال (اضغط لكشف الإجابة)'}
-                </span>
-                <p className="text-lg sm:text-xl font-extrabold text-[#111111]">
-                  {flipped ? currentCard.back : currentCard.front}
-                </p>
-                {currentCard.hint && !flipped && (
-                  <span className="text-xs text-[#444444] inline-flex items-center gap-1">
-                    <HelpCircle className="w-3.5 h-3.5 text-[#FFC91F]" /> تلميح: {currentCard.hint}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={handleShuffle} className="btn-icon-sm px-3 py-2 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs font-extrabold flex items-center gap-1 cursor-pointer">
+              <Shuffle className="w-3.5 h-3.5" /> خلط
+            </button>
+            <button
+              type="button"
+              onClick={() => setRepeatWrongMode((r) => !r)}
+              className={`btn-icon-sm px-3 py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                repeatWrongMode ? 'bg-red-500/15 border-red-500 text-red-600' : 'bg-[var(--sh-elevated)] border-[var(--sh-border)]'
+              }`}
+            >
+              الصعبة فقط ({wrongOnlyIds.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setNightCardMode((n) => !n)}
+              className="btn-icon-sm px-3 py-2 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+            >
+              {nightCardMode ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-[#6D28D9]" />}
+              <span>{nightCardMode ? 'نهاري' : 'ليلي'}</span>
+            </button>
+            <div className="flex rounded-xl border border-[var(--sh-border)] overflow-hidden text-[11px] font-extrabold">
+              {(['sm', 'md', 'lg'] as const).map((sz) => (
                 <button
+                  key={sz}
                   type="button"
-                  onClick={() => setFlipped(!flipped)}
-                  className="px-4 py-2.5 rounded-xl yn-btn-yellow text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => setCardFontSize(sz)}
+                  className={`btn-icon-sm px-2.5 py-1.5 cursor-pointer ${cardFontSize === sz ? 'bg-[#6D28D9] text-white' : 'bg-[var(--sh-elevated)]'}`}
                 >
-                  <RotateCw className="w-4 h-4" /> اقلب البطاقة
+                  {sz === 'sm' ? 'A-' : sz === 'md' ? 'A' : 'A+'}
                 </button>
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => handleSm2Rate(1)} className="px-3.5 py-2 rounded-xl yn-btn-red text-xs font-extrabold cursor-pointer">صعب جداً (اليوم)</button>
-                  <button type="button" onClick={() => handleSm2Rate(3)} className="px-3.5 py-2 rounded-xl yn-btn-yellow text-xs font-extrabold cursor-pointer">صعب</button>
-                  <button type="button" onClick={() => handleSm2Rate(4)} className="px-3.5 py-2 rounded-xl yn-btn-blue text-xs font-extrabold cursor-pointer">جيد</button>
-                  <button type="button" onClick={() => handleSm2Rate(5)} className="px-3.5 py-2 rounded-xl yn-btn-green text-xs font-extrabold cursor-pointer">سهل جداً (+XP)</button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Mode 2: Learn (MCQ) */}
-          {studyMode === 'learn' && (
-            <div className="space-y-4">
-              <p className="text-lg font-extrabold text-[#111111]">{currentCard.front}</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {getMcqOptions(currentCard).map((opt, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => {
-                      const ok = opt === currentCard.back;
-                      playChime(ok);
-                      setModeFeedback(ok ? 'إجابة صحيحة! جاري الانتقال للتالية...' : `الإجابة الصحيحة هي: ${currentCard.back}`);
-                      if (ok) setTimeout(() => handleSm2Rate(5), 900);
-                    }}
-                    className="p-3.5 rounded-xl yn-subtle border hover:border-[#2EA5E8] text-right text-sm font-bold cursor-pointer"
-                  >
-                    {opt}
-                  </button>
-                ))}
-              </div>
-              {modeFeedback && <div className="p-3 rounded-xl bg-[#FFC91F] text-xs font-extrabold">{modeFeedback}</div>}
-            </div>
-          )}
-
-          {/* Modes 3, 4, 8: Write / Spell / Audio Speller */}
-          {(studyMode === 'write' || studyMode === 'spell' || studyMode === 'speller_listen') && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-lg font-extrabold text-[#111111]">
-                  {studyMode === 'speller_listen' ? 'استمع جيداً ثم اكتب الإجابة:' : currentCard.front}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => speak(studyMode === 'speller_listen' ? currentCard.back : currentCard.front)}
-                  className="px-4 py-2 rounded-xl yn-btn-yellow text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Volume2 className="w-4 h-4" /> تشغيل الصوت
-                </button>
-              </div>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const ok = writeInput.trim().toLowerCase() === currentCard.back.trim().toLowerCase() ||
-                    currentCard.back.includes(writeInput.trim());
-                  playChime(ok);
-                  setModeFeedback(ok ? `ممتاز! الإجابة مطابقة: ${currentCard.back}` : `الإجابة الكاملة: ${currentCard.back}`);
-                  if (ok) setTimeout(() => handleSm2Rate(4), 1000);
-                }}
-                className="flex gap-2"
-              >
-                <input
-                  type="text"
-                  value={writeInput}
-                  onChange={(e) => setWriteInput(e.target.value)}
-                  placeholder="اكتب الإجابة هنا..."
-                  className="flex-1 px-4 py-3 rounded-xl bg-[#FFF8E7] border border-[#111111]/15 text-sm font-bold"
-                />
-                <button type="submit" className="px-5 py-3 rounded-xl yn-btn-blue text-xs font-extrabold cursor-pointer">تحقق</button>
-              </form>
-              {modeFeedback && <div className="p-3 rounded-xl bg-[#FFC91F] text-xs font-extrabold">{modeFeedback}</div>}
-            </div>
-          )}
-
-          {/* Mode 5: Full Test */}
-          {studyMode === 'test' && (
-            <div className="space-y-4">
-              {visibleCards.slice(0, 4).map((c, idx) => (
-                <div key={c.id} className="p-4 rounded-2xl yn-subtle space-y-2">
-                  <p className="text-sm font-extrabold">{idx + 1}. {c.front}</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {getMcqOptions(c).map((opt, oIdx) => (
-                      <button
-                        key={oIdx}
-                        type="button"
-                        onClick={() => setTestAnswers({ ...testAnswers, [c.id]: oIdx })}
-                        className={`p-2.5 rounded-xl border text-right text-xs font-bold cursor-pointer ${
-                          testAnswers[c.id] === oIdx ? 'yn-btn-blue' : 'bg-[#FFFFFF]'
-                        }`}
-                      >
-                        {opt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
               ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Subject filter chips */}
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setFilterSubj('all');
+              setActiveIdx(0);
+            }}
+            className={`px-3 py-1 rounded-xl text-xs font-extrabold cursor-pointer ${
+              filterSubj === 'all' ? 'bg-[#6D28D9] text-[#F5F3FF]' : 'bg-[var(--sh-elevated)] text-[var(--sh-muted)]'
+            }`}
+          >
+            الكل ({cards.length})
+          </button>
+          {mySubjects.map((s) => {
+            const t = getSubjectTheme(s);
+            return (
               <button
+                key={s}
                 type="button"
                 onClick={() => {
-                  const sub = visibleCards.slice(0, 4);
-                  let ok = 0;
-                  sub.forEach((c) => {
-                    const opts = getMcqOptions(c);
-                    if (opts[testAnswers[c.id]] === c.back) ok++;
-                  });
-                  playChime(ok >= Math.ceil(sub.length / 2));
-                  setTestResult(`نتيجتك: ${ok} من ${sub.length}`);
+                  setFilterSubj(s);
+                  setActiveIdx(0);
                 }}
-                className="px-6 py-3 rounded-xl yn-btn-green text-xs font-extrabold cursor-pointer"
+                className={`px-3 py-1 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                  filterSubj === s ? `bg-gradient-to-l ${t.gradient} text-white border-transparent` : t.badgeClass
+                }`}
               >
-                تصحيح الاختبار
+                {s}
               </button>
-              {testResult && <div className="p-3 rounded-xl bg-[#FFC91F] text-sm font-extrabold">{testResult}</div>}
-            </div>
-          )}
+            );
+          })}
+        </div>
+      </section>
 
-          {/* Mode 6: Match */}
-          {studyMode === 'match' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                {visibleCards.slice(0, 4).map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    disabled={matchedIds.includes(c.id)}
-                    onClick={() => setMatchSelectedLeft(c.id)}
-                    className={`w-full p-3 rounded-xl text-right text-xs font-extrabold border cursor-pointer disabled:opacity-40 ${
-                      matchSelectedLeft === c.id ? 'yn-btn-blue' : 'yn-subtle'
-                    }`}
-                  >
-                    {c.front}
-                  </button>
-                ))}
-              </div>
-              <div className="space-y-2">
-                {[...visibleCards.slice(0, 4)].reverse().map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    disabled={matchedIds.includes(c.id)}
-                    onClick={() => {
-                      if (matchSelectedLeft === c.id) {
-                        playChime(true);
-                        setMatchedIds([...matchedIds, c.id]);
-                        setMatchSelectedLeft(null);
-                      } else {
-                        setMatchSelectedLeft(null);
-                      }
-                    }}
-                    className="w-full p-3 rounded-xl text-right text-xs font-bold bg-[#FFF4CC] border border-[#FFC91F] cursor-pointer disabled:opacity-40"
-                  >
-                    {c.back}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Mode 7: Gravity Speed */}
-          {studyMode === 'gravity' && (
-            <div className="p-5 rounded-2xl bg-[#FFF8E7] border-2 border-[#FF2E4D] space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold text-[#FF2E4D]">سباق السرعة — جاوب بسرعة قبل السقوط!</span>
-                <span className="px-3 py-1 rounded-xl bg-[#FFC91F] text-xs font-extrabold tabular-nums flex items-center gap-1">
-                  <Trophy className="w-3.5 h-3.5" /> {gravityScore} نقطة
-                </span>
-              </div>
-              <p className="text-lg font-extrabold">{currentCard.front}</p>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const ok = currentCard.back.toLowerCase().includes(gravityAnswer.trim().toLowerCase()) && gravityAnswer.trim().length > 0;
-                  if (ok) {
-                    setGravityScore((g) => g + 25);
-                    playChime(true);
-                    setGravityAnswer('');
-                    handleSm2Rate(5);
-                  } else {
-                    setModeFeedback(`جرب تاني — الإجابة: ${currentCard.back}`);
-                  }
-                }}
-                className="flex gap-2"
+      {/* 3D FLIPPABLE CARD DECK */}
+      {!currentCard ? (
+        <EmptyState
+          title="مفيش بطاقات في القسم ده"
+          subtitle="أضف أول بطاقة أو اكتب نص درس بالأسفل لتوليد بطاقات ذكية تلقائياً."
+        />
+      ) : (
+        <div className="space-y-4 max-w-2xl mx-auto">
+          <div
+            onClick={() => {
+              playSoftClick();
+              setFlipped((f) => !f);
+            }}
+            className="perspective-1000 cursor-pointer select-none"
+          >
+            <div
+              className={`relative w-full min-h-[240px] transition-transform duration-500 preserve-3d ${
+                flipped ? 'rotate-y-180' : ''
+              }`}
+            >
+              {/* Front Face */}
+              <div
+                className={`absolute inset-0 backface-hidden sh-card p-6 flex flex-col justify-between ${
+                  nightCardMode ? '!bg-[#090912] !text-[#F5F3FF]' : ''
+                }`}
               >
-                <input
-                  type="text"
-                  value={gravityAnswer}
-                  onChange={(e) => setGravityAnswer(e.target.value)}
-                  placeholder="اكتب الإجابة السريعة..."
-                  className="flex-1 px-4 py-2.5 rounded-xl bg-[#FFFFFF] border border-[#111111]/15 text-sm font-bold"
-                />
-                <button type="submit" className="px-5 py-2.5 rounded-xl yn-btn-red text-xs font-extrabold cursor-pointer">أطلق الإجابة</button>
-              </form>
-              {modeFeedback && <div className="p-2.5 rounded-xl bg-[#FFC91F] text-xs font-extrabold">{modeFeedback}</div>}
+                <div className="flex items-center justify-between">
+                  <span className={`px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold ${getSubjectTheme(currentCard.subject).badgeClass}`}>
+                    {currentCard.subject} · {activeIdx + 1} / {visibleCards.length}
+                  </span>
+                  <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    <button type="button" onClick={() => handleSpeakCard(currentCard.front)} className="btn-icon-sm p-1.5 rounded-lg bg-[var(--sh-elevated)] cursor-pointer" title="نطق">
+                      <Volume2 className="w-4 h-4" />
+                    </button>
+                    <button type="button" onClick={() => handleDeleteCard(currentCard.id)} className="btn-icon-sm p-1.5 rounded-lg bg-red-500/10 text-red-500 cursor-pointer" title="حذف">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <p className={`font-display font-extrabold text-center py-6 leading-relaxed ${textSizeCls}`}>
+                  {currentCard.front}
+                </p>
+                <p className="text-[11px] font-bold text-center text-[var(--sh-muted)] flex items-center justify-center gap-1">
+                  <RotateCw className="w-3.5 h-3.5" /> اضغط لقلب البطاقة وإظهار الإجابة
+                </p>
+              </div>
+
+              {/* Back Face */}
+              <div
+                className={`absolute inset-0 backface-hidden rotate-y-180 sh-card p-6 flex flex-col justify-between border-[#6D28D9]/40 ${
+                  nightCardMode ? '!bg-[#171626] !text-[#F5F3FF]' : 'bg-[var(--sh-elevated)]'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-emerald-600 dark:text-emerald-400">الإجابة النموذجية</span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleSpeakCard(currentCard.back);
+                    }}
+                    className="btn-icon-sm p-1.5 rounded-lg bg-[var(--sh-surface-solid)] cursor-pointer"
+                  >
+                    <Volume2 className="w-4 h-4" />
+                  </button>
+                </div>
+                <p className={`font-bold text-center py-4 leading-relaxed ${textSizeCls}`}>{currentCard.back}</p>
+                {currentCard.hint && (
+                  <p className="text-[11px] font-bold text-center text-amber-600 dark:text-amber-400">
+                    تلميح: {currentCard.hint}
+                  </p>
+                )}
+              </div>
             </div>
-          )}
+          </div>
+
+          {/* Knew It / Didn't Know Buttons */}
+          <div className="grid grid-cols-2 gap-3">
+            <button type="button" onClick={() => handleRateCard(false)} className="btn-3d btn-3d-danger py-3 text-xs sm:text-sm font-extrabold">
+              معرفتهاش 🔁 (راجعها تاني)
+            </button>
+            <button type="button" onClick={() => handleRateCard(true)} className="btn-3d btn-3d-emerald py-3 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4" /> عرفتها ✅
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Manual Create + AI Generate */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <form onSubmit={handleAddCard} className="yn-card p-5 space-y-3">
-          <h3 className="text-base font-extrabold text-[#111111] flex items-center gap-2">
-            <Plus className="w-4 h-4 text-[#2EA5E8]" /> أضف بطاقة يدوياً
+      {/* Manual Add + AI Flashcard Generator */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <form onSubmit={handleAddCard} className="sh-card p-5 space-y-3">
+          <h3 className="font-display text-base font-extrabold flex items-center gap-2">
+            <Plus className="w-4 h-4 text-[#6D28D9] dark:text-[#A3E635]" /> أضف بطاقة يدوية
           </h3>
-          <select
-            value={newSubject}
-            onChange={(e) => setNewSubject(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-xl bg-[#FFF8E7] border border-[#111111]/15 text-xs font-bold"
-          >
-            {mySubjects.map((s) => <option key={s} value={s}>{s}</option>)}
+          <select value={newSubject} onChange={(e) => setNewSubject(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs font-bold">
+            {mySubjects.map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
           </select>
-          <input
-            type="text"
-            required
-            value={newFront}
-            onChange={(e) => setNewFront(e.target.value)}
-            placeholder="وجه البطاقة (السؤال)"
-            className="w-full px-3.5 py-2.5 rounded-xl bg-[#FFF8E7] border border-[#111111]/15 text-sm"
-          />
-          <input
-            type="text"
-            required
-            value={newBack}
-            onChange={(e) => setNewBack(e.target.value)}
-            placeholder="ظهر البطاقة (الإجابة)"
-            className="w-full px-3.5 py-2.5 rounded-xl bg-[#FFF8E7] border border-[#111111]/15 text-sm"
-          />
-          <input
-            type="text"
-            value={newHint}
-            onChange={(e) => setNewHint(e.target.value)}
-            placeholder="تلميح صغير (اختياري)"
-            className="w-full px-3.5 py-2.5 rounded-xl bg-[#FFF8E7] border border-[#111111]/15 text-xs"
-          />
-          <button type="submit" className="w-full py-2.5 rounded-xl yn-btn-blue text-xs font-extrabold cursor-pointer">
-            حفظ البطاقة
-          </button>
+          <input type="text" required value={newFront} onChange={(e) => setNewFront(e.target.value)} placeholder="وجه البطاقة (السؤال أو المصطلح)" className="w-full px-3 py-2.5 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs" />
+          <input type="text" required value={newBack} onChange={(e) => setNewBack(e.target.value)} placeholder="ظهر البطاقة (الإجابة أو التعريف)" className="w-full px-3 py-2.5 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs" />
+          <input type="text" value={newHint} onChange={(e) => setNewHint(e.target.value)} placeholder="تلميح سريع (اختياري)" className="w-full px-3 py-2 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs" />
+          <button type="submit" className="w-full btn-3d btn-3d-primary text-xs font-extrabold">حفظ البطاقة</button>
         </form>
 
-        <form onSubmit={handleGenerateAi} className="yn-card-blue p-5 space-y-3">
-          <h3 className="text-base font-extrabold text-[#111111] flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[#FF2E4D]" /> توليد بطاقات بالـ AI من ملخصك أو صورة
+        <form onSubmit={handleGenerateAi} className="sh-card p-5 space-y-3">
+          <h3 className="font-display text-base font-extrabold flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-[#A3E635]" /> توليد بطاقات بالذكاء الاصطناعي
           </h3>
           <textarea
-            rows={3}
+            rows={4}
             value={aiText}
             onChange={(e) => setAiText(e.target.value)}
-            placeholder="الصق فقرة من درسك أو ملاحظاتك لتحويلها فوراً إلى بطاقات..."
-            className="w-full p-3 rounded-xl bg-[#FFF8E7] border border-[#111111]/15 text-xs"
+            placeholder="الصق ملخص درس أو مجموعة قوانين وهيحولها StudyHub فوراً إلى 5 بطاقات..."
+            className="w-full p-3 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs"
           />
-          <input
-            type="file"
-            accept="image/*"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (!f) return;
-              const r = new FileReader();
-              r.onload = () => setAiImageB64(String(r.result || '').split(',')[1] || '');
-              r.readAsDataURL(f);
-            }}
-            className="text-xs font-bold"
-          />
-          <button type="submit" disabled={aiLoading} className="w-full py-2.5 rounded-xl yn-btn-yellow text-xs font-extrabold cursor-pointer">
-            {aiLoading ? 'جاري التوليد...' : 'ولّد 4 بطاقات الآن'}
+          <button type="submit" disabled={aiLoading} className="w-full btn-3d btn-3d-lime text-xs font-extrabold">
+            {aiLoading ? 'جاري التوليد...' : 'توليد 5 بطاقات ذكية الآن'}
           </button>
         </form>
-      </div>
-
-      {/* Manage Card List */}
-      <div className="yn-card p-5 space-y-3">
-        <h3 className="text-sm font-extrabold text-[#111111]">قائمة بطاقاتي ({visibleCards.length})</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {visibleCards.map((c) => (
-            <div key={c.id} className="p-3.5 rounded-2xl yn-subtle flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <span className="text-[10px] font-extrabold text-[#2EA5E8]">{c.subject}</span>
-                <p className="text-xs font-extrabold text-[#111111] mt-0.5">{c.front}</p>
-                <p className="text-xs text-[#444444] mt-0.5">{c.back}</p>
-              </div>
-              {c.user_id === user.id && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await apiFetch(`/flashcards/${c.id}`, { method: 'DELETE' });
-                    setCards(cards.filter((x) => x.id !== c.id));
-                  }}
-                  className="p-1.5 rounded-lg text-[#FF2E4D] hover:bg-[#FFFFFF] cursor-pointer shrink-0"
-                  title="حذف"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
       </div>
     </div>
   );

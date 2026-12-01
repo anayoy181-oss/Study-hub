@@ -1,22 +1,31 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Atom,
   Bookmark,
+  Calculator,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Film,
+  FlaskConical,
   Gauge,
   HelpCircle,
+  MessageCircle,
   Play,
   Plus,
+  Search,
   Sparkles,
   StickyNote,
   X,
 } from 'lucide-react';
 import { UserProfile, VideoSummaryItem } from '../types';
 import { getStudentSubjects } from '../constants/tracks';
+import { getSubjectTheme } from '../constants/subjectTheme';
 import { apiFetch } from '../utils/api';
 import { RichMessageRenderer } from './RichMessageRenderer';
 import { playChime, playSoftClick } from '../utils/sound';
+import { EmptyState, useToast } from './ToastProvider';
 
 interface VideosStudioViewProps {
   user: UserProfile;
@@ -34,8 +43,7 @@ const NOTES_KEY = 'studyhub_video_notes_v1';
 const COMPLETED_KEY = 'studyhub_video_completed_v1';
 const CUSTOM_VIDEOS_KEY = 'studyhub_custom_videos_v1';
 const LAST_VIDEO_KEY = 'studyhub_last_video_v1';
-
-const SUBJECT_CHIPS = ['الكل', 'الفيزياء', 'الكيمياء', 'الأحياء', 'الرياضيات', 'البرمجة'];
+const COMMENTS_KEY = 'studyhub_video_comments_v1';
 
 const DEFAULT_STUDIO_VIDEOS: CustomVideoEntry[] = [
   {
@@ -130,7 +138,7 @@ function safeWriteJson(key: string, value: unknown): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // ignore storage quota errors
+    // ignore
   }
 }
 
@@ -140,37 +148,28 @@ export const VideosStudioView: React.FC<VideosStudioViewProps> = ({
   initialVideoId,
   onConsumeInitialVideo,
 }) => {
-  const mySubjects = useMemo(
-    () => getStudentSubjects(user.track, user.elective_subject),
-    [user.track, user.elective_subject]
-  );
+  const { showToast } = useToast();
+  const mySubjects = useMemo(() => getStudentSubjects(user.track, user.elective_subject), [user.track, user.elective_subject]);
+  const filterChips = useMemo(() => Array.from(new Set(['الكل', 'الفيزياء', 'الكيمياء', 'الأحياء', 'الرياضيات', 'البرمجة', ...mySubjects])), [mySubjects]);
 
-  const filterChips = useMemo(() => {
-    const merged = Array.from(new Set([...SUBJECT_CHIPS, ...mySubjects]));
-    return merged;
-  }, [mySubjects]);
-
+  const [studioTab, setStudioTab] = useState<'videos' | 'simulations'>('videos');
   const [apiVideos, setApiVideos] = useState<CustomVideoEntry[]>([]);
-  const [customVideos, setCustomVideos] = useState<CustomVideoEntry[]>(() =>
-    safeReadJson<CustomVideoEntry[]>(CUSTOM_VIDEOS_KEY, [])
-  );
+  const [customVideos, setCustomVideos] = useState<CustomVideoEntry[]>(() => safeReadJson<CustomVideoEntry[]>(CUSTOM_VIDEOS_KEY, []));
   const [subjectFilter, setSubjectFilter] = useState<string>('الكل');
-  const [progressMap, setProgressMap] = useState<Record<number, number>>(() =>
-    safeReadJson<Record<number, number>>(PROGRESS_KEY, { 9001: 68, 9004: 40 })
+  const [searchQuery, setSearchQuery] = useState('');
+  const [progressMap, setProgressMap] = useState<Record<number, number>>(() => safeReadJson<Record<number, number>>(PROGRESS_KEY, { 9001: 68, 9004: 40 }));
+  const [notesMap, setNotesMap] = useState<Record<number, string>>(() => safeReadJson<Record<number, string>>(NOTES_KEY, {}));
+  const [completedIds, setCompletedIds] = useState<number[]>(() => safeReadJson<number[]>(COMPLETED_KEY, []));
+  const [commentsMap, setCommentsMap] = useState<Record<number, Array<{ author: string; text: string; time: string }>>>(() =>
+    safeReadJson(COMMENTS_KEY, {})
   );
-  const [notesMap, setNotesMap] = useState<Record<number, string>>(() =>
-    safeReadJson<Record<number, string>>(NOTES_KEY, {})
-  );
-  const [completedIds, setCompletedIds] = useState<number[]>(() =>
-    safeReadJson<number[]>(COMPLETED_KEY, [])
-  );
+  const [commentInput, setCommentInput] = useState('');
 
-  // Active Theater Video Player Modal
+  // Active Video Player Modal
   const [activeVideo, setActiveVideo] = useState<CustomVideoEntry | null>(null);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
-  const [noteSavedToast, setNoteSavedToast] = useState(false);
+  const [quality, setQuality] = useState<'360p' | '720p' | '1080p'>('720p');
   const [completingXp, setCompletingXp] = useState(false);
-  const [xpNotice, setXpNotice] = useState('');
   const [quizOpen, setQuizOpen] = useState(false);
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [quizResult, setQuizResult] = useState('');
@@ -183,12 +182,20 @@ export const VideosStudioView: React.FC<VideosStudioViewProps> = ({
   const [newDuration, setNewDuration] = useState('15:00');
   const [newUrl, setNewUrl] = useState('');
 
+  // Interactive Simulations state
+  const [simType, setSimType] = useState<'physics_rc' | 'chem_ph' | 'math_graph'>('physics_rc');
+  const [simVoltage, setSimVoltage] = useState(12);
+  const [simResKOhm, setSimResKOhm] = useState(50);
+  const [simCapUf, setSimCapUf] = useState(100);
+  const [chemVolBase, setChemVolBase] = useState(25);
+  const [mathA, setMathA] = useState(1);
+  const [mathB, setMathB] = useState(-2);
+  const [mathC, setMathC] = useState(-3);
+
   const videoElRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
-    apiFetch('/videos/summaries')
-      .then((res) => setApiVideos(res.videos || []))
-      .catch(() => {});
+    apiFetch('/videos/summaries').then((res) => setApiVideos(res.videos || [])).catch(() => {});
   }, []);
 
   const allVideos = useMemo(() => {
@@ -202,9 +209,13 @@ export const VideosStudioView: React.FC<VideosStudioViewProps> = ({
   }, [customVideos, apiVideos]);
 
   const filteredVideos = useMemo(() => {
-    if (subjectFilter === 'الكل') return allVideos;
-    return allVideos.filter((v) => v.subject === subjectFilter || v.subject.includes(subjectFilter));
-  }, [allVideos, subjectFilter]);
+    const q = searchQuery.trim().toLowerCase();
+    return allVideos.filter((v) => {
+      const matchesSubj = subjectFilter === 'الكل' || v.subject === subjectFilter || v.subject.includes(subjectFilter);
+      const matchesQ = !q || v.title.toLowerCase().includes(q) || v.teacher_name.toLowerCase().includes(q) || v.subject.toLowerCase().includes(q);
+      return matchesSubj && matchesQ;
+    });
+  }, [allVideos, subjectFilter, searchQuery]);
 
   useEffect(() => {
     if (!initialVideoId || allVideos.length === 0) return;
@@ -216,16 +227,13 @@ export const VideosStudioView: React.FC<VideosStudioViewProps> = ({
   }, [initialVideoId, allVideos]);
 
   useEffect(() => {
-    if (videoElRef.current) {
-      videoElRef.current.playbackRate = playbackSpeed;
-    }
+    if (videoElRef.current) videoElRef.current.playbackRate = playbackSpeed;
   }, [playbackSpeed, activeVideo]);
 
   const openVideoTheater = (vid: CustomVideoEntry) => {
     playSoftClick();
     setActiveVideo(vid);
     setPlaybackSpeed(1);
-    setXpNotice('');
     setQuizOpen(false);
     setQuizAnswers({});
     setQuizResult('');
@@ -242,12 +250,17 @@ export const VideosStudioView: React.FC<VideosStudioViewProps> = ({
     }
   };
 
+  const handleNextPrevVideo = (dir: 'next' | 'prev') => {
+    if (!activeVideo || filteredVideos.length < 2) return;
+    const idx = filteredVideos.findIndex((v) => v.id === activeVideo.id);
+    if (idx === -1) return;
+    const targetIdx = dir === 'next' ? (idx + 1) % filteredVideos.length : (idx - 1 + filteredVideos.length) % filteredVideos.length;
+    openVideoTheater(filteredVideos[targetIdx]);
+  };
+
   const handleVideoTimeUpdate = () => {
     if (!activeVideo || !videoElRef.current || !videoElRef.current.duration) return;
-    const pct = Math.min(
-      100,
-      Math.max(5, Math.round((videoElRef.current.currentTime / videoElRef.current.duration) * 100))
-    );
+    const pct = Math.min(100, Math.max(5, Math.round((videoElRef.current.currentTime / videoElRef.current.duration) * 100)));
     setProgressMap((prev) => {
       if ((prev[activeVideo.id] || 0) >= pct) return prev;
       const next = { ...prev, [activeVideo.id]: pct };
@@ -263,19 +276,32 @@ export const VideosStudioView: React.FC<VideosStudioViewProps> = ({
       safeWriteJson(NOTES_KEY, next);
       return next;
     });
-    setNoteSavedToast(true);
-    setTimeout(() => setNoteSavedToast(false), 1200);
   };
 
   const handleInsertTimestampNote = () => {
     if (!activeVideo) return;
     playSoftClick();
     const curSec = Math.floor(videoElRef.current?.currentTime || 0);
-    const mm = String(Math.floor(curSec / 60)).padStart(2, '0');
-    const ss = String(curSec % 60).padStart(2, '0');
-    const stamp = `[${mm}:${ss}] `;
+    const stamp = `[${String(Math.floor(curSec / 60)).padStart(2, '0')}:${String(curSec % 60).padStart(2, '0')}] `;
     const existing = notesMap[activeVideo.id] || '';
     handleNoteChange(existing ? `${existing}\n${stamp}` : stamp);
+  };
+
+  const handlePostComment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeVideo || !commentInput.trim()) return;
+    playSoftClick();
+    setCommentsMap((prev) => {
+      const list = prev[activeVideo.id] || [];
+      const next = {
+        ...prev,
+        [activeVideo.id]: [{ author: user.name.split(' ')[0], text: commentInput.trim(), time: 'الآن' }, ...list],
+      };
+      safeWriteJson(COMMENTS_KEY, next);
+      return next;
+    });
+    setCommentInput('');
+    showToast('تم إضافة تعليقك على الدرس', 'success');
   };
 
   const handleCompleteRevisionXp = async () => {
@@ -283,15 +309,12 @@ export const VideosStudioView: React.FC<VideosStudioViewProps> = ({
     playSoftClick();
     setCompletingXp(true);
     try {
-      // Mark 100% watched & award +20 XP (persisted server-side when available + client state)
       const nextProg = { ...progressMap, [activeVideo.id]: 100 };
       setProgressMap(nextProg);
       safeWriteJson(PROGRESS_KEY, nextProg);
-
       const nextCompleted = [...completedIds, activeVideo.id];
       setCompletedIds(nextCompleted);
       safeWriteJson(COMPLETED_KEY, nextCompleted);
-
       let updatedUser = { ...user, xp_weekly: (user.xp_weekly || 0) + 20 };
       if (!activeVideo.isCustom && activeVideo.id < 9000) {
         const res = await apiFetch(`/videos/summaries/${activeVideo.id}/quiz-reward`, {
@@ -302,7 +325,7 @@ export const VideosStudioView: React.FC<VideosStudioViewProps> = ({
       }
       onUserUpdate(updatedUser);
       playChime(true);
-      setXpNotice('تم إتمام مراجعة الدرس وحصلت على +20 XP بنجاح!');
+      showToast('تم إتمام مراجعة الفيديو!', 'xp', 20);
     } finally {
       setCompletingXp(false);
     }
@@ -319,11 +342,9 @@ export const VideosStudioView: React.FC<VideosStudioViewProps> = ({
       subject: newSubject,
       teacher_name: newTeacher.trim() || 'مراجعة شخصية',
       duration_label: newDuration.trim() || '15:00',
-      video_url:
-        newUrl.trim() ||
-        'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+      video_url: newUrl.trim() || 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
       thumbnail_url: '',
-      notes_markdown: 'فيديو مراجعة مضاف إلى مكتبتك الشخصية في StudyHub.',
+      notes_markdown: 'فيديو مراجعة مضاف إلى مكتبتك في StudyHub.',
       quiz: [],
       views: 1,
       created_at: new Date().toISOString(),
@@ -336,407 +357,510 @@ export const VideosStudioView: React.FC<VideosStudioViewProps> = ({
     setNewTitle('');
     setNewTeacher('');
     setNewUrl('');
-    playChime(false);
+    showToast('تمت إضافة الفيديو لقائمتك بنجاح!', 'success');
   };
 
-  const isEmbedUrl = (url: string) =>
-    url.includes('youtube.com/embed') || url.includes('player.vimeo.com');
+  // Calculations for Interactive Simulations
+  const rcTauSec = ((simResKOhm * 1000) * (simCapUf * 1e-6)).toFixed(2);
+  const phVal = useMemo(() => {
+    if (chemVolBase < 24.5) return (1 + (chemVolBase / 25) * 3.5).toFixed(2);
+    if (chemVolBase <= 25.5) return '7.00 (نقطة التكافؤ)';
+    return (11.2 + Math.min(2.3, (chemVolBase - 25) * 0.12)).toFixed(2);
+  }, [chemVolBase]);
+
+  const isEmbedUrl = (url: string) => url.includes('youtube.com/embed') || url.includes('player.vimeo.com');
 
   return (
     <div className="space-y-6" dir="rtl">
       {/* Studio Header */}
-      <section className="glass-card-3d p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs font-extrabold text-[#4F46E5] dark:text-[#22D3EE]">
-            <Film className="w-4 h-4" />
-            <span>استوديو المراجعة المرئية — StudyHub</span>
+      <section className="sh-card p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-extrabold text-[#6D28D9] dark:text-[#A3E635]">
+              <Film className="w-4 h-4" />
+              <span>أستوديو الفيديوهات والمحاكاة التفاعلية — StudyHub</span>
+            </div>
+            <h1 className="font-display text-xl sm:text-2xl font-extrabold mt-0.5">فيديوهاتي ومعمل المحاكاة</h1>
           </div>
-          <h1 className="font-display text-xl sm:text-2xl font-extrabold">
-            فيديوهاتي وشروحات المواد
-          </h1>
-          <p className="text-xs text-[#475569] dark:text-slate-400">
-            شغّل الدروس بسرعة قابلة للتعديل، دوّن ملاحظاتك بالوقت، واحصل على +20 XP عند إتمام كل مراجعة.
-          </p>
-        </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            playSoftClick();
-            setAddModalOpen(true);
-          }}
-          className="btn-3d btn-3d-primary px-5 py-2.5 text-xs font-extrabold inline-flex items-center gap-2 whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          <span>إضافة فيديو مراجعة</span>
-        </button>
-      </section>
-
-      {/* Subject Filter Chips */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        {filterChips.map((chip) => {
-          const active = subjectFilter === chip;
-          return (
-            <button
-              key={chip}
-              type="button"
-              onClick={() => {
-                playSoftClick();
-                setSubjectFilter(chip);
-              }}
-              className={`px-4 py-2 rounded-2xl text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition ${
-                active
-                  ? 'btn-3d btn-3d-primary'
-                  : 'btn-3d btn-3d-ghost text-[#475569] dark:text-slate-300'
-              }`}
-            >
-              {chip}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* 3D Video Grid */}
-      {filteredVideos.length === 0 ? (
-        <div className="card-3d p-10 text-center space-y-2">
-          <Film className="w-9 h-9 text-[#4F46E5] dark:text-[#22D3EE] mx-auto" />
-          <p className="text-sm font-extrabold">لا توجد فيديوهات في هذا القسم حالياً</p>
-          <button
-            type="button"
-            onClick={() => setSubjectFilter('الكل')}
-            className="btn-3d btn-3d-primary px-5 py-2 text-xs font-extrabold"
-          >
-            عرض كل الفيديوهات
-          </button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {filteredVideos.map((vid) => {
-            const pct = completedIds.includes(vid.id) ? 100 : progressMap[vid.id] || 0;
-            const done = completedIds.includes(vid.id);
-            return (
-              <article
-                key={vid.id}
-                onClick={() => openVideoTheater(vid)}
-                className="card-3d overflow-hidden cursor-pointer group hover:-translate-y-1 transition-transform duration-200 flex flex-col justify-between"
-              >
-                <div>
-                  <div className="relative h-44 bg-gradient-to-br from-[#1E1B4B] via-[#312E81] to-[#0E7490] flex items-center justify-center overflow-hidden">
-                    {vid.thumbnail_url ? (
-                      <img
-                        src={vid.thumbnail_url}
-                        alt={vid.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover opacity-80 group-hover:scale-105 transition-transform duration-300"
-                      />
-                    ) : (
-                      <div className="absolute inset-0 opacity-20 bg-[radial-gradient(#fff_1px,transparent_1px)] [background-size:16px_16px]" />
-                    )}
-                    <div className="relative z-10 w-14 h-14 rounded-2xl bg-white/95 text-[#4F46E5] flex items-center justify-center shadow-xl group-hover:scale-110 transition-transform">
-                      <Play className="w-6 h-6 fill-current mr-0.5" />
-                    </div>
-                    <span className="absolute bottom-3 left-3 px-2.5 py-1 rounded-xl bg-slate-950/80 text-white text-[11px] font-extrabold tabular-nums inline-flex items-center gap-1">
-                      <Clock className="w-3 h-3 text-[#22D3EE]" />
-                      {vid.duration_label}
-                    </span>
-                    {done && (
-                      <span className="absolute top-3 right-3 px-2.5 py-1 rounded-xl bg-[#10B981] text-white text-[10px] font-extrabold inline-flex items-center gap-1 shadow">
-                        <CheckCircle2 className="w-3 h-3" /> تمت المراجعة
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="p-4 space-y-2">
-                    <div className="flex items-center justify-between text-[11px] font-bold">
-                      <span className="text-[#4F46E5] dark:text-[#22D3EE]">{vid.subject}</span>
-                      <span className="text-[#475569] dark:text-slate-400">{vid.teacher_name}</span>
-                    </div>
-                    <h3 className="font-display text-sm sm:text-base font-extrabold line-clamp-2 leading-snug">
-                      {vid.title}
-                    </h3>
-                  </div>
-                </div>
-
-                <div className="px-4 pb-4 pt-2 space-y-2">
-                  <div className="flex items-center justify-between text-[11px] font-bold text-[#475569] dark:text-slate-400 tabular-nums">
-                    <span>نسبة المشاهدة</span>
-                    <span className="text-[#10B981]">{pct}%</span>
-                  </div>
-                  <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-l from-[#10B981] to-[#06B6D4] transition-all"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-
-      {/* BUILT-IN INTERACTIVE THEATER MODAL */}
-      {activeVideo && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
-          onClick={() => setActiveVideo(null)}
-        >
-          <div
-            className="max-w-4xl w-full max-h-[92vh] overflow-y-auto card-3d p-5 sm:p-6 space-y-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-extrabold text-[#4F46E5] dark:text-[#22D3EE]">
-                  {activeVideo.subject} · {activeVideo.teacher_name} · {activeVideo.duration_label}
-                </p>
-                <h2 className="font-display text-lg sm:text-xl font-extrabold mt-0.5">
-                  {activeVideo.title}
-                </h2>
-              </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex p-1 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)]">
               <button
                 type="button"
-                onClick={() => setActiveVideo(null)}
-                className="btn-3d btn-3d-ghost p-2"
-                aria-label="إغلاق المشغل"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Video Frame */}
-            <div className="rounded-2xl overflow-hidden bg-black aspect-video border border-slate-800 shadow-lg">
-              {isEmbedUrl(activeVideo.video_url) ? (
-                <iframe
-                  src={activeVideo.video_url}
-                  title={activeVideo.title}
-                  className="w-full h-full"
-                  allowFullScreen
-                />
-              ) : (
-                <video
-                  ref={videoElRef}
-                  src={activeVideo.video_url}
-                  controls
-                  onTimeUpdate={handleVideoTimeUpdate}
-                  className="w-full h-full"
-                />
-              )}
-            </div>
-
-            {/* Speed Controls + Complete Revision CTA */}
-            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#EDF1F8] dark:bg-[#1E293B] border border-slate-200 dark:border-slate-700">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-extrabold inline-flex items-center gap-1 text-[#475569] dark:text-slate-300">
-                  <Gauge className="w-4 h-4 text-[#4F46E5] dark:text-[#22D3EE]" />
-                  سرعة التشغيل:
-                </span>
-                {[1, 1.25, 1.5, 2].map((spd) => (
-                  <button
-                    key={spd}
-                    type="button"
-                    onClick={() => {
-                      playSoftClick();
-                      setPlaybackSpeed(spd);
-                    }}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold tabular-nums cursor-pointer transition ${
-                      playbackSpeed === spd
-                        ? 'bg-[#4F46E5] text-white shadow'
-                        : 'bg-white dark:bg-slate-900 text-[#0F172A] dark:text-slate-200'
-                    }`}
-                  >
-                    {spd}x
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                disabled={completingXp || completedIds.includes(activeVideo.id)}
-                onClick={handleCompleteRevisionXp}
-                className={`btn-3d px-5 py-2.5 text-xs font-extrabold inline-flex items-center gap-2 ${
-                  completedIds.includes(activeVideo.id) ? 'btn-3d-ghost' : 'btn-3d-emerald'
+                onClick={() => setStudioTab('videos')}
+                className={`px-3.5 py-2 rounded-lg text-xs font-extrabold cursor-pointer ${
+                  studioTab === 'videos' ? 'bg-[#6D28D9] text-[#F5F3FF]' : 'text-[var(--sh-muted)]'
                 }`}
               >
-                <Sparkles className="w-4 h-4" />
-                <span>
-                  {completedIds.includes(activeVideo.id)
-                    ? 'تم احتساب +20 XP لهذا الدرس ✓'
-                    : completingXp
-                    ? 'جاري التسجيل...'
-                    : 'تم إتمام المراجعة (+20 XP)'}
-                </span>
+                فيديوهات الشرح
+              </button>
+              <button
+                type="button"
+                onClick={() => setStudioTab('simulations')}
+                className={`px-3.5 py-2 rounded-lg text-xs font-extrabold cursor-pointer ${
+                  studioTab === 'simulations' ? 'bg-[#6D28D9] text-[#F5F3FF]' : 'text-[var(--sh-muted)]'
+                }`}
+              >
+                معمل المحاكاة التفاعلي
               </button>
             </div>
 
-            {xpNotice && (
-              <div className="p-3.5 rounded-2xl bg-[#10B981]/15 border border-[#10B981]/40 text-xs font-extrabold text-[#059669] dark:text-[#6EE7B7] flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>{xpNotice}</span>
-              </div>
+            {studioTab === 'videos' && (
+              <button
+                type="button"
+                onClick={() => {
+                  playSoftClick();
+                  setAddModalOpen(true);
+                }}
+                className="btn-3d btn-3d-lime px-4 py-2 text-xs font-extrabold flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                <span>أضف فيديو</span>
+              </button>
             )}
+          </div>
+        </div>
 
-            {/* Lesson Summary Notes + Timestamped Auto-Saved Student Notebook */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {activeVideo.notes_markdown && (
-                <div className="p-4 rounded-2xl bg-[#EDF1F8] dark:bg-[#1E293B] border border-slate-200 dark:border-slate-700 space-y-2">
-                  <p className="text-xs font-extrabold text-[#4F46E5] dark:text-[#22D3EE] inline-flex items-center gap-1.5">
-                    <Bookmark className="w-4 h-4" />
-                    <span>ملخص المدرس المرفق</span>
-                  </p>
-                  <RichMessageRenderer content={activeVideo.notes_markdown} />
-                </div>
+        {studioTab === 'videos' && (
+          <div className="space-y-3">
+            {/* Search with clear X */}
+            <div className="relative max-w-md">
+              <Search className="w-4 h-4 text-[var(--sh-muted)] absolute right-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="ابحث عن درس أو مدرس..."
+                className="w-full pr-10 pl-9 py-2.5 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs font-bold outline-none focus:border-[#6D28D9]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="btn-icon-sm absolute left-3 top-1/2 -translate-y-1/2 text-[var(--sh-muted)] cursor-pointer"
+                  aria-label="مسح البحث"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               )}
-
-              <div className={`p-4 rounded-2xl bg-[#EDF1F8] dark:bg-[#1E293B] border border-slate-200 dark:border-slate-700 space-y-2.5 ${!activeVideo.notes_markdown ? 'lg:col-span-2' : ''}`}>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold inline-flex items-center gap-1.5">
-                    <StickyNote className="w-4 h-4 text-[#F59E0B]" />
-                    <span>ملاحظاتي على الفيديو (حفظ تلقائي)</span>
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {noteSavedToast && (
-                      <span className="text-[10px] font-bold text-[#10B981]">تم الحفظ ✓</span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleInsertTimestampNote}
-                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-extrabold text-[#4F46E5] dark:text-[#22D3EE] cursor-pointer"
-                    >
-                      + طابع زمني
-                    </button>
-                  </div>
-                </div>
-                <textarea
-                  rows={4}
-                  value={notesMap[activeVideo.id] || ''}
-                  onChange={(e) => handleNoteChange(e.target.value)}
-                  placeholder="اكتب ملاحظاتك والقوانين المهمة هنا أثناء المشاهدة..."
-                  className="w-full p-3 rounded-xl bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-700 text-xs leading-relaxed outline-none focus:border-[#4F46E5]"
-                />
-              </div>
             </div>
 
-            {/* Optional Mini Quiz */}
-            {activeVideo.quiz && activeVideo.quiz.length > 0 && (
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-3">
-                {!quizOpen ? (
+            {/* Subject Filter Chips with fixed colors */}
+            <div className="flex flex-wrap items-center gap-2">
+              {filterChips.map((subj) => {
+                const active = subjectFilter === subj;
+                const theme = subj === 'الكل' ? null : getSubjectTheme(subj);
+                return (
                   <button
+                    key={subj}
                     type="button"
                     onClick={() => {
                       playSoftClick();
-                      setQuizOpen(true);
+                      setSubjectFilter(subj);
                     }}
-                    className="btn-3d btn-3d-primary w-full py-3 text-xs font-extrabold inline-flex items-center justify-center gap-2"
+                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition border ${
+                      active
+                        ? 'bg-[#6D28D9] text-[#F5F3FF] border-transparent'
+                        : theme
+                        ? theme.badgeClass
+                        : 'bg-[var(--sh-elevated)] text-[var(--sh-muted)] border-[var(--sh-border)]'
+                    }`}
                   >
-                    <HelpCircle className="w-4 h-4" />
-                    <span>اختبار سريع على الفيديو ({activeVideo.quiz.length} سؤال)</span>
+                    {subj}
                   </button>
-                ) : (
-                  <div className="space-y-3">
-                    {activeVideo.quiz.map((q, qi) => (
-                      <div key={qi} className="p-4 rounded-2xl bg-[#EDF1F8] dark:bg-[#1E293B] space-y-2">
-                        <p className="text-xs font-extrabold">{qi + 1}. {q.question}</p>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {studioTab === 'videos' ? (
+        filteredVideos.length === 0 ? (
+          <EmptyState
+            title="مفيش فيديوهات بالبحث ده حالياً"
+            subtitle="جرّب تمسح كلمة البحث أو تختار مادة تانية، أو أضف رابط فيديو مراجعتك الخاص."
+            actionLabel="عرض كل الفيديوهات"
+            onAction={() => {
+              setSubjectFilter('الكل');
+              setSearchQuery('');
+            }}
+          />
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {filteredVideos.map((vid) => {
+              const pct = progressMap[vid.id] ?? 0;
+              const isCompleted = completedIds.includes(vid.id) || pct >= 98;
+              const theme = getSubjectTheme(vid.subject);
+              return (
+                <article key={vid.id} className="sh-card sh-card-hover overflow-hidden flex flex-col justify-between">
+                  <button
+                    type="button"
+                    onClick={() => openVideoTheater(vid)}
+                    className={`relative aspect-video w-full bg-gradient-to-br ${theme.gradient} flex items-center justify-center group cursor-pointer`}
+                  >
+                    <div className="w-14 h-14 rounded-2xl bg-[#0F0F1A]/80 text-[#A3E635] flex items-center justify-center group-hover:scale-110 transition-transform shadow-lg">
+                      <Play className="w-6 h-6 fill-current" />
+                    </div>
+                    <span className="absolute bottom-3 left-3 px-2.5 py-1 rounded-lg bg-[#0F0F1A]/80 text-[#F5F3FF] text-[11px] font-mono-nums font-bold">
+                      {vid.duration_label}
+                    </span>
+                    {isCompleted && (
+                      <span className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-emerald-500 text-white text-[11px] font-extrabold flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" /> مكتمل
+                      </span>
+                    )}
+                  </button>
+
+                  <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
+                    <div className="space-y-1.5">
+                      <span className={`inline-block px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${theme.badgeClass}`}>
+                        {vid.subject}
+                      </span>
+                      <h2 className="font-display text-sm sm:text-base font-extrabold line-clamp-2">{vid.title}</h2>
+                      <p className="text-xs text-[var(--sh-muted)] font-bold">
+                        {vid.teacher_name} · {vid.views} مشاهدة
+                      </p>
+                    </div>
+
+                    <div className="space-y-2 pt-2">
+                      <div className="h-1.5 rounded-full bg-[var(--sh-elevated)] overflow-hidden">
+                        <div className="h-full bg-[#A3E635]" style={{ width: `${pct}%` }} />
+                      </div>
+                      <button type="button" onClick={() => openVideoTheater(vid)} className="w-full btn-3d btn-3d-primary text-xs font-extrabold">
+                        {pct > 0 && pct < 98 ? 'استكمل المشاهدة' : 'تشغيل الدرس'}
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )
+      ) : (
+        /* INTERACTIVE SCIENCE & MATH SIMULATIONS LAB */
+        <section className="sh-card p-5 sm:p-6 space-y-5">
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: 'physics_rc', label: 'فيزياء: دائرة شحن المكثف RC', icon: Atom },
+              { id: 'chem_ph', label: 'كيمياء: معايرة حمض-قاعدة pH', icon: FlaskConical },
+              { id: 'math_graph', label: 'رياضيات: راسم الدوال التربيعية', icon: Calculator },
+            ].map((sim) => {
+              const Icon = sim.icon;
+              return (
+                <button
+                  key={sim.id}
+                  type="button"
+                  onClick={() => setSimType(sim.id as any)}
+                  className={`px-4 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2 cursor-pointer ${
+                    simType === sim.id ? 'btn-3d btn-3d-primary' : 'btn-3d btn-3d-ghost'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{sim.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {simType === 'physics_rc' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+              <div className="lg:col-span-5 space-y-4 p-4 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs">
+                <p className="font-extrabold text-[#2563EB] dark:text-blue-400">متغيرات الدائرة الكهربائية (RC):</p>
+                <label className="block space-y-1 font-bold">
+                  <span>جهد البطارية E = {simVoltage} V</span>
+                  <input type="range" min={3} max={24} value={simVoltage} onChange={(e) => setSimVoltage(Number(e.target.value))} className="w-full" />
+                </label>
+                <label className="block space-y-1 font-bold">
+                  <span>المقاومة R = {simResKOhm} kΩ</span>
+                  <input type="range" min={10} max={200} step={5} value={simResKOhm} onChange={(e) => setSimResKOhm(Number(e.target.value))} className="w-full" />
+                </label>
+                <label className="block space-y-1 font-bold">
+                  <span>السعة C = {simCapUf} μF</span>
+                  <input type="range" min={10} max={500} step={10} value={simCapUf} onChange={(e) => setSimCapUf(Number(e.target.value))} className="w-full" />
+                </label>
+                <div className="p-3 rounded-xl bg-[#6D28D9]/15 border border-[#6D28D9]/30 font-mono-nums font-extrabold">
+                  ثابت الزمن τ = R × C = {rcTauSec} ثانية · الجهد عند τ = {(simVoltage * 0.632).toFixed(2)} V
+                </div>
+              </div>
+              <div className="lg:col-span-7 p-4 rounded-xl bg-[#0F0F1A] border border-slate-800 text-[#F5F3FF]">
+                <p className="text-xs font-bold mb-2 text-[#A3E635]">منحنى شحن المكثف uC(t) = E(1 - e^(-t/τ)):</p>
+                <svg viewBox="0 0 320 150" className="w-full h-44">
+                  <line x1="25" y1="130" x2="305" y2="130" stroke="#64748B" strokeWidth="1.5" />
+                  <line x1="25" y1="15" x2="25" y2="130" stroke="#64748B" strokeWidth="1.5" />
+                  <path
+                    fill="none"
+                    stroke="#A3E635"
+                    strokeWidth="3"
+                    d={Array.from({ length: 28 })
+                      .map((_, i) => {
+                        const tRatio = i / 6;
+                        const x = 25 + i * 10;
+                        const yNorm = (1 - Math.exp(-tRatio)) * (simVoltage / 24);
+                        const y = 130 - yNorm * 105;
+                        return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
+                      })
+                      .join(' ')}
+                  />
+                  <line x1="85" y1="15" x2="85" y2="130" stroke="#8B5CF6" strokeDasharray="4 4" strokeWidth="1.5" />
+                  <text x="90" y="28" fill="#C4B5FD" fontSize="10">τ = {rcTauSec}s (63%)</text>
+                </svg>
+              </div>
+            </div>
+          )}
+
+          {simType === 'chem_ph' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+              <div className="lg:col-span-5 space-y-4 p-4 rounded-xl bg-[var(--sh-elevated)] text-xs">
+                <p className="font-extrabold text-emerald-600 dark:text-emerald-400">معايرة 25 mL حمض HCl بقاعدة NaOH:</p>
+                <label className="block space-y-1 font-bold">
+                  <span>حجم القاعدة المضاف Vb = {chemVolBase} mL</span>
+                  <input type="range" min={0} max={50} step={0.5} value={chemVolBase} onChange={(e) => setChemVolBase(Number(e.target.value))} className="w-full" />
+                </label>
+                <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 font-extrabold">
+                  قيمة الأس الهيدروجيني الحالية: pH = {phVal}
+                </div>
+              </div>
+              <div className="lg:col-span-7 p-4 rounded-xl bg-[#0F0F1A] border border-slate-800 text-center space-y-2">
+                <div
+                  className="w-28 h-28 mx-auto rounded-full border-4 border-white/20 flex items-center justify-center font-extrabold text-white text-sm transition-colors"
+                  style={{ backgroundColor: chemVolBase < 24.5 ? '#EC4899' : chemVolBase <= 25.5 ? '#10B981' : '#3B82F6' }}
+                >
+                  {chemVolBase < 24.5 ? 'وسط حمضي' : chemVolBase <= 25.5 ? 'التكافؤ!' : 'وسط قاعدي'}
+                </div>
+                <p className="text-xs text-slate-300">لون الكاشف يتغير لحظياً عند نقطة التكافؤ VbE = 25 mL</p>
+              </div>
+            </div>
+          )}
+
+          {simType === 'math_graph' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+              <div className="lg:col-span-5 space-y-3 p-4 rounded-xl bg-[var(--sh-elevated)] text-xs font-bold">
+                <p className="font-extrabold text-orange-600 dark:text-orange-400">الدالة: f(x) = {mathA}x² + ({mathB})x + ({mathC})</p>
+                <label className="block">a = {mathA}<input type="range" min={-3} max={3} step={0.5} value={mathA} onChange={(e) => setMathA(Number(e.target.value))} className="w-full" /></label>
+                <label className="block">b = {mathB}<input type="range" min={-6} max={6} step={1} value={mathB} onChange={(e) => setMathB(Number(e.target.value))} className="w-full" /></label>
+                <label className="block">c = {mathC}<input type="range" min={-6} max={6} step={1} value={mathC} onChange={(e) => setMathC(Number(e.target.value))} className="w-full" /></label>
+                <p className="font-mono-nums text-[#6D28D9] dark:text-[#A3E635]">المشتقة: f&apos;(x) = {2 * mathA}x + ({mathB})</p>
+              </div>
+              <div className="lg:col-span-7 p-4 rounded-xl bg-[#0F0F1A] border border-slate-800">
+                <svg viewBox="-10 -10 20 20" className="w-full h-48">
+                  <line x1="-10" y1="0" x2="10" y2="0" stroke="#475569" strokeWidth="0.12" />
+                  <line x1="0" y1="-10" x2="0" y2="10" stroke="#475569" strokeWidth="0.12" />
+                  <path
+                    fill="none"
+                    stroke="#A3E635"
+                    strokeWidth="0.25"
+                    d={Array.from({ length: 41 })
+                      .map((_, idx) => {
+                        const x = -5 + idx * 0.25;
+                        const y = -(mathA * x * x + mathB * x + mathC);
+                        return `${idx === 0 ? 'M' : 'L'} ${x.toFixed(2)} ${Math.max(-9.5, Math.min(9.5, y)).toFixed(2)}`;
+                      })
+                      .join(' ')}
+                  />
+                </svg>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* VIDEO PLAYER MODAL WITH QUALITY + SPEED + PLAYLIST + COMMENTS */}
+      {activeVideo && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5" onClick={() => setActiveVideo(null)}>
+          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-5xl max-h-[92vh] overflow-y-auto sh-card p-4 sm:p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--sh-border)]">
+              <div className="min-w-0">
+                <span className={`px-2 py-0.5 rounded-lg border text-[11px] font-extrabold ${getSubjectTheme(activeVideo.subject).badgeClass}`}>
+                  {activeVideo.subject} · {activeVideo.teacher_name}
+                </span>
+                <h2 className="font-display text-base sm:text-lg font-extrabold truncate mt-1">{activeVideo.title}</h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => handleNextPrevVideo('prev')} className="btn-icon-sm px-2.5 py-1.5 rounded-xl bg-[var(--sh-elevated)] text-xs font-bold flex items-center gap-1 cursor-pointer">
+                  <ChevronRight className="w-4 h-4" /> السابق
+                </button>
+                <button type="button" onClick={() => handleNextPrevVideo('next')} className="btn-icon-sm px-2.5 py-1.5 rounded-xl bg-[var(--sh-elevated)] text-xs font-bold flex items-center gap-1 cursor-pointer">
+                  التالي <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button type="button" onClick={() => setActiveVideo(null)} className="btn-3d btn-3d-ghost p-2" aria-label="إغلاق">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <div className="lg:col-span-8 space-y-4">
+                <div className="rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 aspect-video">
+                  {isEmbedUrl(activeVideo.video_url) ? (
+                    <iframe src={activeVideo.video_url} title={activeVideo.title} className="w-full h-full" allowFullScreen />
+                  ) : (
+                    <video
+                      ref={videoElRef}
+                      key={activeVideo.id}
+                      src={activeVideo.video_url}
+                      controls
+                      onTimeUpdate={handleVideoTimeUpdate}
+                      className="w-full h-full object-contain"
+                    />
+                  )}
+                </div>
+
+                {/* Speed + Quality + Complete Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[var(--sh-elevated)]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold flex items-center gap-1"><Gauge className="w-3.5 h-3.5" /> السرعة:</span>
+                    {[1, 1.5, 2].map((spd) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        onClick={() => setPlaybackSpeed(spd)}
+                        className={`btn-icon-sm px-2.5 py-1 rounded-lg text-xs font-extrabold cursor-pointer ${
+                          playbackSpeed === spd ? 'bg-[#6D28D9] text-[#F5F3FF]' : 'bg-[var(--sh-surface-solid)]'
+                        }`}
+                      >
+                        {spd}x
+                      </button>
+                    ))}
+                    <span className="text-xs font-bold mr-2">الجودة:</span>
+                    {(['360p', '720p', '1080p'] as const).map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => {
+                          setQuality(q);
+                          showToast(`تم التحويل لجودة ${q}`, 'info');
+                        }}
+                        className={`btn-icon-sm px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          quality === q ? 'bg-[#A3E635] text-[#1A1625]' : 'bg-[var(--sh-surface-solid)]'
+                        }`}
+                      >
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCompleteRevisionXp}
+                    disabled={completingXp || completedIds.includes(activeVideo.id)}
+                    className="btn-3d btn-3d-emerald px-4 py-2 text-xs font-extrabold flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{completedIds.includes(activeVideo.id) ? '✓ تم الإتمام' : 'أتممت الدرس (+20 XP)'}</span>
+                  </button>
+                </div>
+
+                {/* Video Notes + Comments */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="p-4 rounded-xl bg-[var(--sh-elevated)] space-y-2">
+                    <p className="text-xs font-extrabold">ملخص القوانين:</p>
+                    <RichMessageRenderer content={activeVideo.notes_markdown} />
+                  </div>
+                  <div className="p-4 rounded-xl bg-[var(--sh-elevated)] space-y-2">
+                    <p className="text-xs font-extrabold flex items-center gap-1.5">
+                      <MessageCircle className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A3E635]" />
+                      تعليقات الطلاب ({(commentsMap[activeVideo.id] || []).length})
+                    </p>
+                    <form onSubmit={handlePostComment} className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={commentInput}
+                        onChange={(e) => setCommentInput(e.target.value)}
+                        placeholder="اكتب سؤال أو تعليق على الشرح..."
+                        className="flex-1 px-2.5 py-1.5 rounded-lg bg-[var(--sh-surface-solid)] border border-[var(--sh-border)] text-xs"
+                      />
+                      <button type="submit" className="btn-icon-sm px-3 py-1.5 rounded-lg bg-[#6D28D9] text-white text-xs font-bold cursor-pointer">
+                        نشر
+                      </button>
+                    </form>
+                    <div className="space-y-1.5 max-h-28 overflow-y-auto">
+                      {(commentsMap[activeVideo.id] || []).map((c, ci) => (
+                        <div key={ci} className="p-2 rounded-lg bg-[var(--sh-surface-solid)] text-[11px]">
+                          <span className="font-extrabold">{c.author}: </span>
+                          <span>{c.text}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="lg:col-span-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-extrabold flex items-center gap-1.5">
+                    <StickyNote className="w-4 h-4 text-[#6D28D9] dark:text-[#A3E635]" /> ملاحظاتي الزمنية
+                  </h3>
+                  <button type="button" onClick={handleInsertTimestampNote} className="btn-icon-sm px-2.5 py-1 rounded-lg bg-[#6D28D9]/15 text-[#6D28D9] dark:text-[#A3E635] text-[11px] font-extrabold cursor-pointer">
+                    + وقت الفيديو
+                  </button>
+                </div>
+                <textarea
+                  rows={8}
+                  value={notesMap[activeVideo.id] || ''}
+                  onChange={(e) => handleNoteChange(e.target.value)}
+                  placeholder="سجل ملاحظاتك أثناء الشرح..."
+                  className="w-full p-3 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs leading-relaxed"
+                />
+
+                {activeVideo.quiz?.length > 0 && (
+                  <div className="p-3 rounded-xl bg-[var(--sh-elevated)] space-y-2">
+                    <button type="button" onClick={() => setQuizOpen((o) => !o)} className="w-full text-right text-xs font-extrabold text-[#6D28D9] dark:text-[#A3E635] cursor-pointer">
+                      {quizOpen ? 'إخفاء اختبار الفيديو ▲' : 'اختبر نفسك في الفيديو ▼'}
+                    </button>
+                    {quizOpen &&
+                      activeVideo.quiz.map((q, qi) => (
+                        <div key={qi} className="space-y-1.5 text-xs">
+                          <p className="font-bold">{q.question}</p>
                           {q.options.map((opt, oi) => (
                             <button
                               key={oi}
                               type="button"
                               onClick={() => {
-                                playSoftClick();
                                 setQuizAnswers((p) => ({ ...p, [qi]: oi }));
-                                if (oi === q.correctIndex) {
-                                  playChime(false);
-                                  setQuizResult(`إجابة ممتازة! ${q.explanation}`);
-                                } else {
-                                  setQuizResult(`راجع الإجابة الصحيحة: ${q.explanation}`);
-                                }
+                                setQuizResult(oi === q.correctIndex ? 'إجابة صحيحة! 👏' : `الصحيح: ${q.options[q.correctIndex]}`);
                               }}
-                              className={`p-2.5 rounded-xl border text-right text-xs font-bold cursor-pointer ${
-                                quizAnswers[qi] === oi
-                                  ? oi === q.correctIndex
-                                    ? 'border-[#10B981] bg-[#10B981]/15 text-[#10B981]'
-                                    : 'border-red-500 bg-red-500/10 text-red-500'
-                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                              className={`w-full p-2 rounded-lg border text-right cursor-pointer ${
+                                quizAnswers[qi] === oi ? 'bg-[#6D28D9]/20 border-[#6D28D9]' : 'border-[var(--sh-border)]'
                               }`}
                             >
                               {opt}
                             </button>
                           ))}
+                          {quizResult && <p className="font-extrabold text-emerald-600 dark:text-emerald-400">{quizResult}</p>}
                         </div>
-                      </div>
-                    ))}
-                    {quizResult && (
-                      <p className="text-xs font-bold text-[#10B981]">{quizResult}</p>
-                    )}
+                      ))}
                   </div>
                 )}
               </div>
-            )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* ADD CUSTOM REVISION VIDEO MODAL */}
+      {/* ADD VIDEO MODAL */}
       {addModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setAddModalOpen(false)}
-        >
-          <form
-            onSubmit={handleAddCustomVideo}
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-md w-full card-3d p-6 space-y-4"
-          >
+        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setAddModalOpen(false)}>
+          <form onSubmit={handleAddCustomVideo} onClick={(e) => e.stopPropagation()} className="max-w-md w-full sh-card p-6 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-extrabold">إضافة فيديو مراجعة جديد</h3>
-              <button type="button" onClick={() => setAddModalOpen(false)} className="p-1.5 cursor-pointer">
+              <h3 className="font-display text-lg font-extrabold">أضف فيديو لقائمة مراجعتك</h3>
+              <button type="button" onClick={() => setAddModalOpen(false)} className="btn-icon-sm p-1 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <input
-              type="text"
-              required
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="عنوان الدرس أو المراجعة"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDF1F8] dark:bg-[#1E293B] border border-slate-200 dark:border-slate-700 text-xs font-bold"
-            />
-            <div className="grid grid-cols-2 gap-3">
-              <select
-                value={newSubject}
-                onChange={(e) => setNewSubject(e.target.value)}
-                className="px-3 py-2.5 rounded-xl bg-[#EDF1F8] dark:bg-[#1E293B] border border-slate-200 dark:border-slate-700 text-xs font-bold"
-              >
-                {SUBJECT_CHIPS.filter((c) => c !== 'الكل').map((s) => (
+            <input type="text" required value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="عنوان الدرس" className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs" />
+            <div className="grid grid-cols-2 gap-2">
+              <select value={newSubject} onChange={(e) => setNewSubject(e.target.value)} className="px-3 py-2.5 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs font-bold">
+                {mySubjects.map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
               </select>
-              <input
-                type="text"
-                value={newDuration}
-                onChange={(e) => setNewDuration(e.target.value)}
-                placeholder="المدة (مثال 15:00)"
-                className="px-3 py-2.5 rounded-xl bg-[#EDF1F8] dark:bg-[#1E293B] border border-slate-200 dark:border-slate-700 text-xs font-bold tabular-nums"
-              />
+              <input type="text" value={newDuration} onChange={(e) => setNewDuration(e.target.value)} placeholder="المدة (15:00)" className="px-3 py-2.5 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs" />
             </div>
-            <input
-              type="text"
-              value={newTeacher}
-              onChange={(e) => setNewTeacher(e.target.value)}
-              placeholder="اسم المدرس (اختياري)"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDF1F8] dark:bg-[#1E293B] border border-slate-200 dark:border-slate-700 text-xs font-bold"
-            />
-            <input
-              type="url"
-              dir="ltr"
-              value={newUrl}
-              onChange={(e) => setNewUrl(e.target.value)}
-              placeholder="https://... (رابط MP4 أو YouTube Embed اختياري)"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#EDF1F8] dark:bg-[#1E293B] border border-slate-200 dark:border-slate-700 text-xs"
-            />
-            <button type="submit" className="btn-3d btn-3d-primary w-full py-3 text-xs font-extrabold">
-              حفظ في مكتبة فيديوهاتي
+            <input type="text" value={newTeacher} onChange={(e) => setNewTeacher(e.target.value)} placeholder="اسم المدرس (اختياري)" className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs" />
+            <input type="url" dir="ltr" value={newUrl} onChange={(e) => setNewUrl(e.target.value)} placeholder="رابط الفيديو أو Embed URL" className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--sh-elevated)] border border-[var(--sh-border)] text-xs" />
+            <button type="submit" className="w-full btn-3d btn-3d-primary text-xs font-extrabold">
+              حفظ في أستوديو الفيديوهات
             </button>
           </form>
         </div>

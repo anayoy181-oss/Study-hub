@@ -4,14 +4,15 @@ const MUTE_KEY = 'studyhub_sound_muted';
 
 class SoundFXEngine {
   private audioCtx: AudioContext | null = null;
-  private muted = false;
+  private muted = true;
 
   constructor() {
     if (typeof window !== 'undefined') {
       try {
-        this.muted = localStorage.getItem(MUTE_KEY) === '1';
+        // Muted by default unless user explicitly enables sound ('0')
+        this.muted = localStorage.getItem(MUTE_KEY) !== '0';
       } catch {
-        this.muted = false;
+        this.muted = true;
       }
     }
   }
@@ -100,11 +101,33 @@ class SoundFXEngine {
           particleCount: 90,
           spread: 75,
           origin: { y: 0.65 },
-          colors: ['#4F46E5', '#10B981', '#06B6D4', '#F59E0B'],
+          colors: ['#6D28D9', '#A3E635', '#10B981', '#F59E0B'],
         });
       } catch {
         // ignore
       }
+    }
+  }
+
+  public bell(): void {
+    const c = this.getContext();
+    if (!c) return;
+    try {
+      [880, 1108.73, 1318.5].forEach((freq, idx) => {
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = 'sine';
+        const t = c.currentTime + idx * 0.16;
+        osc.frequency.setValueAtTime(freq, t);
+        gain.gain.setValueAtTime(0.09, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+        osc.connect(gain);
+        gain.connect(c.destination);
+        osc.start(t);
+        osc.stop(t + 0.55);
+      });
+    } catch {
+      // ignore
     }
   }
 
@@ -167,6 +190,14 @@ export function playSoftClick() {
 
 export function playChime(celebrate = false) {
   soundFX.chime(celebrate);
+}
+
+export function playPomodoroBell() {
+  soundFX.bell();
+}
+
+export function playXpBurst() {
+  soundFX.chime(true);
 }
 
 export function playErrorThud() {

@@ -498,7 +498,7 @@ export const AvatarBadge: React.FC<AvatarBadgeProps> = ({
   const initials =
     parts.length >= 2
       ? `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase()
-      : (parts[0]?.slice(0, 2) || 'YN').toUpperCase();
+      : (parts[0]?.slice(0, 2) || 'SH').toUpperCase();
 
   return (
     <div className="relative inline-flex shrink-0">
@@ -508,10 +508,10 @@ export const AvatarBadge: React.FC<AvatarBadgeProps> = ({
           alt={name || 'صورة الطالب'}
           referrerPolicy="no-referrer"
           style={{ width: size, height: size }}
-          className={`rounded-full object-cover shrink-0 bg-[#F4F5F7] ${
+          className={`rounded-full object-cover shrink-0 bg-[var(--sh-elevated)] ${
             isPremium
-              ? 'ring-2 ring-[#D97706] border border-white'
-              : 'border border-[#E5E7EB]'
+              ? 'ring-2 ring-[#F59E0B] border border-white'
+              : 'border border-[var(--sh-border)]'
           }`}
         />
       ) : (
@@ -519,8 +519,8 @@ export const AvatarBadge: React.FC<AvatarBadgeProps> = ({
           style={{ width: size, height: size, fontSize: Math.max(11, Math.round(size * 0.36)) }}
           className={`rounded-full shrink-0 flex items-center justify-center font-extrabold tracking-tight select-none ${
             isPremium
-              ? 'bg-[#1A1A1A] text-white ring-2 ring-[#D97706] border border-white'
-              : 'bg-[#FFF0F0] text-[#E60000] border border-[#E60000]/25'
+              ? 'bg-[#6D28D9] text-[#A3E635] ring-2 ring-[#F59E0B] border border-white'
+              : 'bg-[#6D28D9]/15 text-[#6D28D9] dark:text-[#A3E635] border border-[#6D28D9]/30'
           }`}
         >
           {initials}
