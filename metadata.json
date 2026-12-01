@@ -1,0 +1,6 @@
+{
+  "name": "يلا نذاكر - Yalla Nezakr",
+  "description": "منصة يلا نذاكر التعليمية المتكاملة لطلاب تانية ثانوي في مصر: مساعد شخصي ذكي، مزرعة مذاكرة 3D، حل واجبات بالذكاء الاصطناعي، ملخصات، حصص لايف، ومجتمع تفاعلي.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
