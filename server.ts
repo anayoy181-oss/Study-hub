@@ -79,7 +79,7 @@ export class ErrorOverlay {}
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Yalla Nezakr server running on http://localhost:${PORT}`);
+    console.log(`StudyHub server running on http://localhost:${PORT}`);
   });
 }
 

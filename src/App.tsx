@@ -218,7 +218,7 @@ function AppShell() {
     if (!cmdOpen || cmdBooks.length > 0) return;
     Promise.all([
       apiFetch('/library/posts').catch(() => ({ posts: [] })),
-      apiFetch('/video-summaries').catch(() => ({ videos: [] })),
+      apiFetch('/videos/summaries').catch(() => ({ videos: [] })),
     ]).then(([b, v]) => {
       setCmdBooks(b.posts || []);
       setCmdVideos(v.videos || []);

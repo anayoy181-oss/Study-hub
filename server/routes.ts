@@ -1837,7 +1837,7 @@ apiRouter.get('/premium/status', authMiddleware, (req: AuthRequest, res) => {
   const requests = db.prepare('SELECT * FROM premium_requests WHERE user_id = ? ORDER BY id DESC LIMIT 8').all(user.id);
   res.json({
     walletNumber: VODAFONE_CASH_WALLET,
-    instapayHandle: 'yallanezaker@instapay',
+    instapayHandle: 'studyhub@instapay',
     priceEgp: PREMIUM_PRICE_EGP,
     durationDays: PREMIUM_DAYS,
     requests,
@@ -1871,7 +1871,7 @@ apiRouter.post('/premium/request', authMiddleware, (req: AuthRequest, res) => {
   res.json({
     ok: true,
     request: requestRow,
-    message: 'تم استلام سكرين شوت التحويل بنجاح! هيتم مراجعته وتفعيل باقة يلا نذاكر VIP لمدة 30 يوم من الإدارة.',
+    message: 'تم استلام سكرين شوت التحويل بنجاح! هيتم مراجعته وتفعيل باقة StudyHub VIP لمدة 30 يوم من الإدارة.',
   });
 });
 
@@ -5325,9 +5325,30 @@ apiRouter.post('/account/delete', authMiddleware, (req: AuthRequest, res) => {
   res.json({ ok: true, message: 'تم حذف الحساب نهائياً.' });
 });
 
+apiRouter.get('/admin/feedback', authMiddleware, requireAdmin, (_req, res) => {
+  const rows = db.prepare(`
+    SELECT f.*, u.name as user_name, u.phone as user_phone
+    FROM support_feedback f
+    LEFT JOIN users u ON u.id = f.user_id
+    ORDER BY CASE WHEN f.status = 'open' THEN 0 ELSE 1 END, f.id DESC
+    LIMIT 100
+  `).all();
+  res.json({ tickets: rows });
+});
 
+apiRouter.put('/admin/feedback/:id', authMiddleware, requireAdmin, (req: AuthRequest, res) => {
+  const id = Number(req.params.id);
+  const status = req.body?.status === 'resolved' ? 'resolved' : 'open';
+  const row = db.prepare('SELECT * FROM support_feedback WHERE id = ?').get(id) as any;
+  if (!row) {
+    res.status(404).json({ error: 'التذكرة غير موجودة' });
+    return;
+  }
+  db.prepare('UPDATE support_feedback SET status = ? WHERE id = ?').run(status, id);
+  logAudit(req.user!, 'تحديث تذكرة دعم', 'support_feedback', id, `status=${status}`);
+  res.json({ ok: true, status });
+});
 
-
-
-
-
+apiRouter.use((_req, res) => {
+  res.status(404).json({ error: 'نقطة النهاية المطلوبة غير موجودة' });
+});

@@ -15,11 +15,11 @@ export default defineConfig(() => {
         includeAssets: ['favicon.png', 'apple-touch-icon.png', 'logo.jpg', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'يلا نذاكر - Yalla Nezaker',
-          short_name: 'يلا نذاكر',
-          description: 'منصة يلا نذاكر الذكية للثاني بكالوريا المصرية 2026/2027: زيكو AI، تركيز بلس بالكاميرا، مزرعة 3D، ومكتبة شاملة.',
-          theme_color: '#0B1120',
-          background_color: '#0B1120',
+          name: 'StudyHub',
+          short_name: 'StudyHub',
+          description: 'منصة StudyHub التعليمية الذكية للثانوية المصرية: زيكو AI، حل الواجب بالصور، فلاش كاردز 3D، تركيز بلس، واختبارات محاكية.',
+          theme_color: '#6D28D9',
+          background_color: '#0F0F1A',
           display: 'standalone',
           dir: 'rtl',
           lang: 'ar',
@@ -34,6 +34,7 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],
         },
         devOptions: {
           enabled: true,
