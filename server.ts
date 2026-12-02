@@ -12,6 +12,9 @@ async function startServer() {
 
   app.use(express.json({ limit: '15mb' }));
   app.use('/api/v1', apiRouter);
+  app.use('/api/v1', (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    res.status(err?.status || 500).json({ error: err?.message || 'حدث خطأ داخلي في الخادم' });
+  });
   app.get(['/auth/google/callback', '/auth/google/callback/'], handleGoogleOAuthCallback);
 
   if (process.env.NODE_ENV !== 'production') {

@@ -1,3 +1,5 @@
+import { handleStaticLocalApi } from './staticFallback';
+
 const TOKEN_KEY = 'focus_tree_token';
 const ADMIN_RESTORE_KEY = 'studyhub_admin_restore_token';
 const LEGACY_ADMIN_RESTORE_KEY = 'yalla_admin_restore_token';
@@ -57,19 +59,27 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
       headers,
     });
   } catch {
+    // If local static session is active or offline on static host, try local fallback
+    if (token?.startsWith('local.')) {
+      return (await handleStaticLocalApi(path, options)) as T;
+    }
     throw new Error('تعذر الاتصال بالخادم — تحقق من اتصال الإنترنت أو تشغيل سيرفر المنصة');
   }
 
   const contentType = res.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+
+  // Static deployment detection (e.g. Vercel SPA with vercel.json rewriting to index.html, returning 404/405/text/html)
+  if (!isJson && (res.status === 404 || res.status === 405 || contentType.includes('text/html'))) {
+    return (await handleStaticLocalApi(path, options)) as T;
+  }
+
   let data: any = {};
-  if (contentType.includes('application/json')) {
+  if (isJson) {
     data = await res.json().catch(() => ({}));
   } else {
     const rawText = await res.text().catch(() => '');
     if (!res.ok) {
-      if (res.status === 404) {
-        throw new Error('نقطة خدمة البيانات غير متاحة على هذا الاستضافة (404) — تأكد من نشر المنصة بسيرفر Node.js الكامل');
-      }
       if (res.status >= 500) {
         throw new Error(`حدث خطأ مؤقت في السيرفر (${res.status}) — حاول مرة أخرى`);
       }

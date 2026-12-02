@@ -303,11 +303,12 @@ function AppShell() {
   }, []);
 
   const handleAuthenticated = async (loggedUser: UserProfile) => {
+    const staff = loggedUser.role === 'admin' || loggedUser.role === 'sub_admin';
     setUser(loggedUser);
     setActiveTab('home');
     setHistoryStack([]);
     setAdminViewMode('admin');
-    navigateUrl('/');
+    navigateUrl(staff ? '/admin' : '/');
     await loadSession();
   };
 
@@ -425,7 +426,10 @@ function AppShell() {
     );
   }
 
-  if (routePath === '/admin/setup') {
+  const normalizedRoute = routePath.replace(/\/+$/, '') || '/';
+  const isStaff = Boolean(user && (user.role === 'admin' || user.role === 'sub_admin'));
+
+  if (normalizedRoute === '/admin/setup') {
     return (
       <AdminSetupView
         isSetupDone={isAdminSetupDone}
@@ -434,12 +438,12 @@ function AppShell() {
           handleAuthenticated(u);
         }}
         onBack={() => navigateUrl('/')}
-        onGoLogin={() => navigateUrl('/admin/login')}
+        onGoLogin={() => navigateUrl('/admin')}
       />
     );
   }
 
-  if (routePath === '/admin/login' && (!user || (user.role !== 'admin' && user.role !== 'sub_admin'))) {
+  if ((normalizedRoute === '/admin' || normalizedRoute === '/admin/login') && !isStaff) {
     return (
       <AdminLoginView
         isSetupDone={isAdminSetupDone}
@@ -451,7 +455,6 @@ function AppShell() {
   }
 
   const isImpersonating = Boolean(impersonatorId || getAdminRestoreToken());
-  const isStaff = Boolean(user && (user.role === 'admin' || user.role === 'sub_admin'));
 
   if (platform.maintenance_mode && !isStaff && !isImpersonating) {
     return (
@@ -470,7 +473,7 @@ function AppShell() {
                 تسجيل خروج
               </button>
             ) : (
-              <button type="button" onClick={() => navigateUrl('/admin/login')} className="btn-3d btn-3d-primary px-5 py-2.5 text-xs font-extrabold">
+              <button type="button" onClick={() => navigateUrl('/admin')} className="btn-3d btn-3d-primary px-5 py-2.5 text-xs font-extrabold">
                 دخول الإدارة فقط
               </button>
             )}
@@ -486,7 +489,7 @@ function AppShell() {
         isDark={isDark}
         onToggleTheme={toggleTheme}
         onAuthenticated={handleAuthenticated}
-        onOpenAdminLogin={() => navigateUrl('/admin/login')}
+        onOpenAdminLogin={() => navigateUrl('/admin')}
         onOpenAdminSetup={() => navigateUrl('/admin/setup')}
         isAdminSetupDone={isAdminSetupDone}
       />
@@ -509,7 +512,7 @@ function AppShell() {
           loadSession();
         }}
         onOpenAdminSetup={() => navigateUrl('/admin/setup')}
-        onOpenAdminLogin={() => navigateUrl('/admin/login')}
+        onOpenAdminLogin={() => navigateUrl('/admin')}
       />
     );
   }
